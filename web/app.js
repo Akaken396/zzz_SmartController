@@ -639,6 +639,10 @@
     sock.binaryType = "arraybuffer";
     vws = sock;
     sock.onopen = () => { vRetry = 0; sendVideoQuality(); };
+    // 映像が来ない間もサーバーに切断されないよう定期的に知らせる
+    const keep = setInterval(() => {
+      if (sock.readyState === 1) sock.send('{"t":"k"}'); else clearInterval(keep);
+    }, 2000);
     sock.onmessage = (ev) => {
       if (typeof ev.data === "string") {
         const m = JSON.parse(ev.data);

@@ -31,13 +31,15 @@ class _DxcamGrabber:
 
     def __init__(self, monitor: int, region):
         import dxcam  # noqa: F401
-        self.cam = dxcam.create(output_idx=monitor, output_color="RGB")
+        # "BGRA" はキャプチャそのままの形式. RGB などを指定すると
+        # dxcam が色変換に OpenCV (cv2) を要求するので使わない.
+        self.cam = dxcam.create(output_idx=monitor, output_color="BGRA")
         if self.cam is None:
             raise StreamUnavailable("dxcam: モニターを取得できません")
         self.region = tuple(region) if region else None
 
     def grab(self):
-        """numpy 配列 (H, W, 3) RGB. 画面に変化が無ければ None."""
+        """numpy 配列 (H, W, 4) BGRA. 画面に変化が無ければ None."""
         return self.cam.grab(region=self.region)
 
     def close(self):
@@ -130,14 +132,22 @@ class _Encoder:
             raise StreamUnavailable("Pillow がインストールされていません")
         self.name = "simplejpeg" if self.fast else "Pillow"
 
+    @staticmethod
+    def _bgra_to_pil(arr):
+        from PIL import Image
+        h, w = arr.shape[:2]
+        return Image.frombuffer("RGB", (w, h), arr.tobytes() if not arr.flags["C_CONTIGUOUS"]
+                                else arr, "raw", "BGRX", 0, 1)
+
     def encode(self, frame) -> tuple[bytes, int, int]:
+        """frame: PIL.Image (RGB) か numpy 配列 (H, W, 4) BGRA."""
         from PIL import Image
         is_pil = isinstance(frame, Image.Image)
         w, h = frame.size if is_pil else (frame.shape[1], frame.shape[0])
         if self.max_height and h > self.max_height:
             nh = self.max_height
             nw = round(w * nh / h) & ~1
-            img = frame if is_pil else Image.fromarray(frame)
+            img = frame if is_pil else self._bgra_to_pil(frame)
             frame = img.resize((nw, nh), Image.BILINEAR)
             is_pil = True
             w, h = nw, nh
@@ -147,9 +157,13 @@ class _Encoder:
             arr = np.asarray(frame) if is_pil else frame
             if not arr.flags["C_CONTIGUOUS"]:
                 arr = np.ascontiguousarray(arr)
-            data = simplejpeg.encode_jpeg(arr, quality=self.quality, colorspace="RGB",
+            data = simplejpeg.encode_jpeg(arr, quality=self.quality,
+                                          colorspace="RGB" if is_pil else "BGRA",
                                           colorsubsampling="420", fastdct=True)
         else:
+            if not is_pil:
+                frame = self._bgra_to_pil(frame)
+                is_pil = True
             import io
             img = frame if is_pil else Image.fromarray(frame)
             buf = io.BytesIO()
@@ -180,14 +194,34 @@ class ScreenStreamer:
         self._listeners: list = []  # (loop, asyncio.Event)
         self.stats_fps = 0.0
 
-    def describe(self) -> str:
+    def describe(self) -> str:  # noqa: D401
         cap = self.grabber.name if self.grabber else "?"
         return f"{cap} + {self.encoder.name}, 最大 {self.encoder.max_height}p / {self.fps}fps"
 
     def start(self):
         # キャプチャが使えるかここで確認しておく
         self.grabber = _make_grabber(self.monitor, self.region, self.prefer)
+        try:
+            self.grabber.grab()
+        except Exception as e:
+            self._fallback(e)
         self._thread.start()
+
+    def _fallback(self, err) -> bool:
+        """今のキャプチャ方式が動かないとき, もう一方に切り替える."""
+        other = "mss" if self.grabber and self.grabber.name == "dxcam" else None
+        if other is None or self.prefer == "test":
+            return False
+        log.warning("%s でキャプチャできません (%s)。%s に切り替えます", self.grabber.name, err, other)
+        try:
+            new = _make_grabber(self.monitor, self.region, other)
+            new.grab()
+        except Exception as e:
+            log.warning("%s でもキャプチャできません: %s", other, e)
+            return False
+        self.grabber.close()
+        self.grabber = new
+        return True
 
     def stop(self):
         with self._cond:
@@ -233,6 +267,8 @@ class ScreenStreamer:
         next_t = time.perf_counter()
         count, t_count = 0, time.perf_counter()
         last_sent = 0.0
+        last_warn = 0.0
+        fails = 0
         while True:
             with self._cond:
                 while self._viewers <= 0 and not self._stop:
@@ -245,8 +281,15 @@ class ScreenStreamer:
             next_t = max(next_t + interval, time.perf_counter())
             try:
                 frame = self.grabber.grab()
+                fails = 0
             except Exception as e:
-                log.warning("キャプチャ失敗: %s", e)
+                fails += 1
+                if fails >= 3 and self._fallback(e):
+                    fails = 0
+                    continue
+                if time.perf_counter() - last_warn > 10:  # ログが流れすぎないように
+                    log.warning("キャプチャ失敗 (%s): %s", self.grabber.name, e)
+                    last_warn = time.perf_counter()
                 time.sleep(0.5)
                 continue
             if frame is None:

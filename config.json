@@ -1,0 +1,51 @@
+{
+  "backend": "keyboard",
+  "host": "0.0.0.0",
+  "port": 8765,
+  "require_token": true,
+  "token": "",
+
+  "camera": {
+    "mouse_sensitivity": 1.6,
+    "stick_sensitivity": 1.0,
+    "invert_y": false
+  },
+
+  "keyboard": {
+    "move_threshold": 0.35,
+    "move": { "up": "w", "down": "s", "left": "a", "right": "d" },
+    "actions": {
+      "attack":      "mouse_left",
+      "dodge":       "shift",
+      "special":     "e",
+      "ultimate":    "q",
+      "switch_next": "space",
+      "switch_prev": "c",
+      "interact":    "f",
+      "lock_on":     "mouse_middle",
+      "menu":        "esc",
+      "map":         "m",
+      "walk":        "ctrl",
+      "extra1":      "t",
+      "extra2":      "1"
+    }
+  },
+
+  "gamepad": {
+    "actions": {
+      "attack":      "X",
+      "dodge":       "A",
+      "special":     "Y",
+      "ultimate":    "RT",
+      "switch_next": "RB",
+      "switch_prev": "LB",
+      "interact":    "B",
+      "lock_on":     "RS",
+      "menu":        "START",
+      "map":         "BACK",
+      "walk":        "LS",
+      "extra1":      "UP",
+      "extra2":      "DOWN"
+    }
+  }
+}

@@ -1,0 +1,141 @@
+:root {
+  --bg: #0b0d10;
+  --fg: #f2f4f5;
+  --accent: #d6ff3a;
+  --accent-2: #ff8a3d;
+  --btn-bg: rgba(20, 22, 26, 0.55);
+  --btn-border: rgba(255, 255, 255, 0.55);
+  --btn-opacity: 0.85;
+  --stick-r: 13vmin;
+}
+
+* { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
+
+html, body {
+  margin: 0; height: 100%; overflow: hidden;
+  background: var(--bg); color: var(--fg);
+  font-family: system-ui, -apple-system, "Hiragino Sans", "Noto Sans JP", sans-serif;
+  user-select: none; -webkit-user-select: none; -webkit-touch-callout: none;
+  overscroll-behavior: none; touch-action: none;
+}
+
+#pad { position: fixed; inset: 0; }
+
+/* 操作エリアのうっすらとしたガイド */
+.zone { position: absolute; top: 0; bottom: 0; }
+#move-zone { left: 0; width: 45%; }
+#camera-zone { left: 45%; right: 0; }
+#move-zone::after, #camera-zone::after {
+  position: absolute; bottom: 3vmin; font-size: 2.4vmin; letter-spacing: .2em;
+  color: rgba(255,255,255,.18); pointer-events: none;
+}
+#move-zone::after { content: "MOVE"; left: 3vmin; }
+#camera-zone::after { content: "CAMERA"; left: 3vmin; }
+#camera-zone { background: linear-gradient(90deg, rgba(255,255,255,.025), transparent 30%); }
+
+/* ---------------------------------------------------------------- stick */
+.stick {
+  position: absolute; width: 0; height: 0; pointer-events: none;
+  opacity: var(--btn-opacity); transition: opacity .15s;
+}
+.stick.idle { opacity: calc(var(--btn-opacity) * .45); }
+.stick-ring {
+  position: absolute; left: calc(var(--stick-r) * -1); top: calc(var(--stick-r) * -1);
+  width: calc(var(--stick-r) * 2); height: calc(var(--stick-r) * 2); border-radius: 50%;
+  border: .5vmin solid rgba(255,255,255,.45);
+  background: radial-gradient(circle, rgba(255,255,255,.06), rgba(255,255,255,.12));
+}
+.stick-knob {
+  position: absolute; left: calc(var(--stick-r) * -.45); top: calc(var(--stick-r) * -.45);
+  width: calc(var(--stick-r) * .9); height: calc(var(--stick-r) * .9); border-radius: 50%;
+  background: rgba(255,255,255,.75); box-shadow: 0 0 2vmin rgba(0,0,0,.5);
+  will-change: transform;
+}
+.stick.sprint .stick-ring { border-color: var(--accent); }
+
+/* -------------------------------------------------------------- buttons */
+#buttons { position: absolute; inset: 0; pointer-events: none; }
+.btn {
+  position: absolute; pointer-events: auto; border-radius: 50%;
+  display: flex; align-items: center; justify-content: center; flex-direction: column;
+  transform: translate(-50%, -50%);
+  background: var(--btn-bg); border: .45vmin solid var(--btn-border);
+  color: var(--fg); opacity: var(--btn-opacity);
+  font-weight: 700; line-height: 1.05; text-align: center;
+  box-shadow: 0 0 1.5vmin rgba(0,0,0,.45), inset 0 0 2vmin rgba(255,255,255,.05);
+  transition: transform .06s, background .06s;
+  touch-action: none;
+}
+.btn .ic { font-size: .42em; }
+.btn .lb { white-space: nowrap; font-size: .2em; margin-top: .25em; letter-spacing: .05em; }
+.btn.pressed { transform: translate(-50%, -50%) scale(.9); background: rgba(214,255,58,.35); border-color: var(--accent); }
+.btn.big { border-width: .7vmin; border-color: var(--accent); }
+.btn.big .ic { font-size: .38em; }
+.btn.ult { border-color: var(--accent-2); }
+.btn.ult.pressed { background: rgba(255,138,61,.4); }
+.btn.small { border-radius: 2vmin; }
+.btn.small .ic { font-size: .38em; }
+.btn.small .lb { font-size: .22em; }
+.btn.hidden-btn { display: none; }
+
+/* -------------------------------------------------------------- top bar */
+#topbar {
+  position: absolute; top: max(1.5vmin, env(safe-area-inset-top)); left: 50%;
+  transform: translateX(-50%); display: flex; align-items: center; gap: 2vmin;
+  background: rgba(0,0,0,.35); border-radius: 5vmin; padding: .8vmin 2vmin; font-size: 2.6vmin;
+}
+.dot { width: 2vmin; height: 2vmin; border-radius: 50%; display: inline-block; }
+.dot.on { background: #4ade80; box-shadow: 0 0 1vmin #4ade80; }
+.dot.off { background: #ef4444; }
+.dot.wait { background: #facc15; }
+#latency { min-width: 8vmin; color: #cbd5e1; font-variant-numeric: tabular-nums; }
+.tb {
+  background: none; border: none; color: var(--fg); font-size: 3.6vmin; padding: 0 1vmin;
+}
+
+/* -------------------------------------------------------------- overlays */
+#rotate-hint {
+  display: none; position: absolute; inset: 0; background: var(--bg);
+  align-items: center; justify-content: center; font-size: 5vmin; z-index: 50;
+}
+@media (orientation: portrait) { #rotate-hint { display: flex; } }
+
+#conn-overlay {
+  position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
+  background: rgba(0,0,0,.55); z-index: 40;
+}
+.conn-box { text-align: center; font-size: 3.2vmin; }
+.spinner {
+  width: 8vmin; height: 8vmin; margin: 0 auto 2vmin; border-radius: 50%;
+  border: .8vmin solid rgba(255,255,255,.2); border-top-color: var(--accent);
+  animation: spin 1s linear infinite;
+}
+@keyframes spin { to { transform: rotate(360deg); } }
+.hidden { display: none !important; }
+
+/* -------------------------------------------------------------- editor */
+body.editing .btn { outline: .4vmin dashed rgba(255,255,255,.5); outline-offset: .6vmin; }
+body.editing .btn.hidden-btn { display: flex; opacity: .25; }
+body.editing .btn.selected { outline-color: var(--accent); outline-style: solid; }
+body.editing .btn.pressed { transform: translate(-50%, -50%); }
+body.editing .stick { opacity: .9; }
+
+#editor {
+  position: fixed; left: 2vw; top: 14vh;
+  width: min(44vw, 480px); max-height: 80vh; overflow: auto; z-index: 60;
+  background: rgba(16,18,22,.94); border: 1px solid rgba(255,255,255,.15);
+  border-radius: 14px; padding: 12px 16px; font-size: 14px; touch-action: pan-y;
+}
+#editor.right { left: auto; right: 2vw; }
+.ed-head { display: flex; gap: 10px; align-items: baseline; margin-bottom: 6px; }
+.ed-hint { color: #94a3b8; font-size: 12px; }
+.ed-section { border-top: 1px solid rgba(255,255,255,.08); padding: 6px 0; display: grid;
+  grid-template-columns: 1fr; gap: 6px 16px; }
+.ed-title { grid-column: 1 / -1; color: var(--accent); }
+#editor label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #cbd5e1; }
+#editor label.chk { flex-direction: row; align-items: center; gap: 6px; }
+#editor input[type=range] { width: 100%; accent-color: var(--accent); }
+.ed-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
+#editor button { font: inherit; padding: 6px 16px; border-radius: 8px; border: none;
+  background: var(--accent); color: #111; font-weight: 700; }
+#editor button.ghost { background: transparent; color: var(--fg); border: 1px solid rgba(255,255,255,.3); }

@@ -1,0 +1,5 @@
+aiohttp>=3.9
+# 任意: 起動時にターミナルへ QR コードを表示
+qrcode>=7.4
+# 任意: 仮想 Xbox コントローラー (backend: "gamepad") を使う場合のみ. Windows 専用
+# vgamepad>=0.1.0

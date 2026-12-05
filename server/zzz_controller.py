@@ -30,6 +30,7 @@ from urllib.parse import parse_qs, unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from backends import Backend, create_backend  # noqa: E402
+from winutil import GameWindow, is_admin  # noqa: E402
 
 try:
     from stream import ScreenStreamer, StreamUnavailable  # noqa: E402
@@ -158,6 +159,12 @@ class ControllerServer:
         self.sessions: set[Session] = set()
         self.streamer = streamer
         self.stream_error = stream_error
+        self.admin = is_admin()
+        self.win = GameWindow(
+            config.get("game_window_titles",
+                       ["ZenlessZoneZero", "ゼンレスゾーンゼロ", "Zenless Zone Zero", "绝区零"]),
+            auto_focus=config.get("auto_focus", True) and backend.name != "dummy")
+        self._status_t = 0.0
 
     def _known_actions(self) -> list[str]:
         key = "gamepad" if self.backend.name == "gamepad" else "keyboard"
@@ -350,6 +357,9 @@ class ControllerServer:
                 await self._handle(s, item)
             return
         t = m.get("t")
+        if t in ("d", "m", "c"):
+            # 入力の前にゲームを前面に出す (前面に無いとキーが別のウィンドウに行く)
+            self.win.ensure_focus()
         if t == "d":  # button down
             a = str(m["a"])
             s.held.add(a)
@@ -386,6 +396,12 @@ class ControllerServer:
             try:
                 self.backend.tick()
                 now = time.monotonic()
+                if self.sessions and now - self._status_t > 1.0:
+                    self._status_t = now
+                    st = {"t": "st", "admin": self.admin, **self.win.status()}
+                    for s in list(self.sessions):
+                        if not s.ws.closed:
+                            asyncio.ensure_future(s.ws.send_json(st))
                 for s in list(self.sessions):
                     if (s.held or s.moving) and now - s.last_seen > STALE_SECONDS:
                         log.warning("%s からの通信が途絶えたため入力を解除しました", s.peer)
@@ -530,6 +546,11 @@ def main(argv=None) -> int:
         stream_error = "config.json で映像配信が無効になっています"
 
     server = ControllerServer(backend, config, token, streamer, stream_error)
+    if not server.admin:
+        log.warning("!" * 50)
+        log.warning("管理者として実行されていません。ゲームに操作が届きません。")
+        log.warning("start.bat を右クリック →「管理者として実行」で起動し直してください。")
+        log.warning("!" * 50)
     print()
     print("=" * 60)
     print(f" ZZZ Smart Controller  (backend: {backend.name})")

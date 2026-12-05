@@ -1,8 +1,9 @@
 @echo off
 setlocal
 rem ZZZ Smart Controller 起動スクリプト (Windows)
-rem ゲームが管理者権限で動いているため, このファイルは右クリック →「管理者として実行」してください.
+rem ゲームが管理者権限で動いているため, 管理者でなければ自動で管理者として起動し直します.
 cd /d "%~dp0"
+set "ZZZ_BAT=%~f0"
 set PYTHONUTF8=1
 set PYTHONIOENCODING=utf-8
 
@@ -22,14 +23,21 @@ if not defined PY (
   exit /b 1
 )
 
-rem ---- 管理者権限の確認 ---------------------------------------------
+rem ---- 管理者権限の確認 (無ければ管理者として起動し直す) ----------
 net session >nul 2>nul
 if errorlevel 1 (
-  echo [注意] 管理者として実行されていません。
-  echo   ゲームに入力が届かない場合は, start.bat を右クリック →「管理者として実行」してください。
-  echo.
+  echo 管理者として起動し直します。「このアプリがデバイスに変更を加えることを許可しますか？」で「はい」を押してください。
+  powershell -NoProfile -Command "Start-Process -FilePath $env:ZZZ_BAT -Verb RunAs"
+  if errorlevel 1 (
+    echo.
+    echo [注意] 管理者として起動できませんでした。このまま続けますが, ゲームに操作が届かない可能性があります。
+    echo.
+    goto run
+  )
+  exit /b 0
 )
 
+:run
 echo 使用する Python:
 %PY% --version
 echo.

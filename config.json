@@ -5,6 +5,9 @@
   "require_token": true,
   "token": "",
 
+  "auto_focus": true,
+  "game_window_titles": ["ZenlessZoneZero", "ゼンレスゾーンゼロ", "Zenless Zone Zero", "绝区零"],
+
   "stream": {
     "enabled": true,
     "monitor": 0,

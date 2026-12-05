@@ -91,6 +91,8 @@
         const rtt = performance.now() - pingSent.get(m.n);
         pingSent.delete(m.n);
         $("#latency").textContent = `${rtt.toFixed(0)} ms`;
+      } else if (m.t === "st") {
+        showPcStatus(m);
       } else if (m.t === "hello") {
         console.log("server backend:", m.backend, m.actions);
         serverHasStream = !!m.stream;
@@ -100,6 +102,7 @@
     };
     ws.onclose = (ev) => {
       connected = false;
+      $("#pc-warn").classList.add("hidden");
       updateVideo();
       queue = [];
       const delay = Math.min(5000, 500 * 2 ** retry++);
@@ -116,6 +119,16 @@
       setTimeout(connect, delay);
     };
     ws.onerror = () => {};
+  }
+
+  function showPcStatus(m) {
+    const msgs = [];
+    if (!m.admin) msgs.push("⚠ PC のサーバーが管理者として実行されていません (操作がゲームに届きません)");
+    else if (!m.game) msgs.push("⚠ PC でゲームのウィンドウが見つかりません");
+    else if (!m.focus) msgs.push("⚠ ゲームが前面にありません。ボタンを押すと自動で前面に出します");
+    const el = $("#pc-warn");
+    el.textContent = msgs.join("\n");
+    el.classList.toggle("hidden", msgs.length === 0);
   }
 
   function sendNow(msg) {

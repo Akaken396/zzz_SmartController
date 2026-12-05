@@ -40,7 +40,7 @@
   const DEFAULT_SETTINGS = {
     opacity: 0.9, camSens: 1.0, stickR: 9.5, floating: false, haptics: true,
     labels: false, switchInstant: false, doubleTapCancel: true,
-    video: true, videoQuality: "mid", videoFit: "contain",
+    video: true, videoQuality: "mid", videoFit: "contain", videoCodec: "auto",
     stick: { ax: "l", x: 42.2, ay: "b", y: 27.7 },
     layout: {},
   };
@@ -542,6 +542,7 @@
       $("#ed-dbltap").checked = settings.doubleTapCancel;
       $("#ed-vq").value = settings.videoQuality;
       $("#ed-vfit").value = settings.videoFit;
+      $("#ed-vcodec").value = settings.videoCodec;
       selectButton(null);
     } else {
       for (const el of btnEls.values()) el.classList.remove("selected");
@@ -586,6 +587,7 @@
   $("#ed-dbltap").addEventListener("change", (e) => { settings.doubleTapCancel = e.target.checked; });
   $("#ed-vq").addEventListener("change", (e) => { settings.videoQuality = e.target.value; sendVideoQuality(); });
   $("#ed-vfit").addEventListener("change", (e) => { settings.videoFit = e.target.value; updateVideo(); });
+  $("#ed-vcodec").addEventListener("change", (e) => { settings.videoCodec = e.target.value; sendVideoQuality(); });
   $("#ed-reset").addEventListener("click", () => {
     if (!confirm("ボタン配置と設定を初期状態に戻しますか？")) return;
     settings = structuredClone(DEFAULT_SETTINGS);
@@ -660,11 +662,17 @@
       if (typeof ev.data === "string") {
         const m = JSON.parse(ev.data);
         if (m.t === "err") { serverStreamError = m.msg; console.warn("video:", m.msg); }
-        if (m.t === "info") console.log("video:", m.desc);
+        if (m.t === "info") { console.log("video:", m.desc); serverH264 = !!m.h264; }
+        if (m.t === "codec") { activeCodec = m.codec; activeEncoder = m.encoder; }
+        if (m.t === "stats") serverStats = m;
         return;
       }
-      const id = new DataView(ev.data).getUint32(0);
-      const blob = new Blob([new Uint8Array(ev.data, 4)], { type: "image/jpeg" });
+      const dv = new DataView(ev.data);
+      const id = dv.getUint32(0);
+      const flags = dv.getUint8(4);
+      const payload = new Uint8Array(ev.data, 5);
+      if (flags & 2) { decodeH264(id, !!(flags & 1), payload); return; }
+      const blob = new Blob([payload], { type: "image/jpeg" });
       if (pending) ackFrame(pending.id); // 描画が追いつかない: 古い方は捨てる
       pending = { id, blob };
       if (!decoding) drawNext();
@@ -672,6 +680,7 @@
     sock.onclose = () => {
       if (vws === sock) vws = null;
       pending = null;
+      resetDecoder();
       if (videoWanted()) {
         vTimer = setTimeout(updateVideo, Math.min(5000, 500 * 2 ** vRetry++));
       }
@@ -690,7 +699,98 @@
 
   function sendVideoQuality() {
     const q = VQ[settings.videoQuality] || VQ.mid;
-    if (vws && vws.readyState === 1) vws.send(JSON.stringify({ t: "q", quality: q.quality, height: q.height }));
+    const codec = settings.videoCodec !== "jpeg" && h264Supported && !h264Broken ? "h264" : "jpeg";
+    resetDecoder();
+    if (vws && vws.readyState === 1) {
+      vws.send(JSON.stringify({ t: "q", quality: q.quality, height: q.height, codec }));
+    }
+  }
+
+  // ---- H.264 (WebCodecs). https か localhost (USB 接続) のときだけ使える
+  let h264Supported = false;
+  let serverH264 = false;
+  let activeCodec = "jpeg";
+  let activeEncoder = "";
+  let serverStats = null;
+  let decoder = null;
+  let decoderReady = false;
+  let h264Broken = false;   // この端末で H.264 が実際には再生できなかった
+  let h264Shown = 0;        // H.264 で表示できたフレーム数
+  let h264Errors = 0;
+  (async () => {
+    if (!window.isSecureContext || !("VideoDecoder" in window)) return;
+    try {
+      const r = await VideoDecoder.isConfigSupported({ codec: "avc1.42E02A", optimizeForLatency: true });
+      h264Supported = !!r.supported;
+    } catch (_) {}
+    if (h264Supported && vws) sendVideoQuality();
+  })();
+
+  function resetDecoder() {
+    if (decoder && decoder.state !== "closed") { try { decoder.close(); } catch (_) {} }
+    decoder = null;
+    decoderReady = false;
+  }
+
+  // SPS (NAL type 7) から avc1.PPCCLL のコーデック文字列を作る
+  function codecFromSps(data) {
+    for (let i = 0; i + 7 < data.length; i++) {
+      if (data[i] === 0 && data[i + 1] === 0 && data[i + 2] === 1 && (data[i + 3] & 0x1f) === 7) {
+        const hex = (b) => b.toString(16).padStart(2, "0");
+        return "avc1." + hex(data[i + 4]) + hex(data[i + 5]) + hex(data[i + 6]);
+      }
+    }
+    return null;
+  }
+
+  function decodeH264(id, key, data) {
+    if (!decoderReady) {
+      if (!key) { ackFrame(id); requestKey(); return; } // キーフレーム待ち
+      const codec = codecFromSps(data) || "avc1.42E02A";
+      decoder = new VideoDecoder({
+        output: (frame) => {
+          if (canvas.width !== frame.displayWidth || canvas.height !== frame.displayHeight) {
+            canvas.width = frame.displayWidth;
+            canvas.height = frame.displayHeight;
+          }
+          ctx2d.drawImage(frame, 0, 0);
+          ackFrame(frame.timestamp);
+          frame.close();
+          frames++;
+          h264Shown++;
+        },
+        error: (e) => { console.warn("decoder error", e); onDecoderError(); },
+      });
+      decoder.configure({ codec, optimizeForLatency: true });
+      decoderReady = true;
+    }
+    try {
+      decoder.decode(new EncodedVideoChunk({ type: key ? "key" : "delta", timestamp: id, data }));
+    } catch (e) {
+      console.warn("decode failed", e);
+      ackFrame(id);
+      onDecoderError();
+    }
+  }
+
+  function onDecoderError() {
+    resetDecoder();
+    // 一度も表示できないまま失敗が続く端末では JPEG に切り替える
+    if (++h264Errors >= 3 && h264Shown === 0) {
+      console.warn("H.264 を再生できないため JPEG に切り替えます");
+      h264Broken = true;
+      sendVideoQuality();
+      return;
+    }
+    requestKey();
+  }
+
+  let lastKeyReq = 0;
+  function requestKey() {
+    const now = performance.now();
+    if (now - lastKeyReq < 300) return;
+    lastKeyReq = now;
+    if (vws && vws.readyState === 1) vws.send('{"t":"key"}');
   }
 
   async function drawNext() {
@@ -719,7 +819,11 @@
     const now = performance.now();
     const fps = (frames * 1000) / (now - fpsT);
     frames = 0; fpsT = now;
-    if (vws && vws.readyState === 1) $("#vstat").textContent = `映像 ${fps.toFixed(0)}fps`;
+    if (vws && vws.readyState === 1) {
+      const c = activeCodec === "h264" ? "H.264" : "JPEG";
+      const mb = serverStats ? ` ${(serverStats.kbps / 1000).toFixed(1)}Mbps` : "";
+      $("#vstat").textContent = `${c} ${fps.toFixed(0)}fps${mb}`;
+    }
   }, 1000);
 
   $("#btn-video").addEventListener("click", () => {

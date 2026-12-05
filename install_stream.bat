@@ -24,8 +24,8 @@ if errorlevel 1 (
 )
 
 echo.
-echo [2/2] 高速化ライブラリ (dxcam, simplejpeg) をインストールします...
-%PY% -m pip install --upgrade numpy simplejpeg dxcam
+echo [2/2] 高速化ライブラリ (dxcam, simplejpeg, av) をインストールします...
+%PY% -m pip install --upgrade numpy simplejpeg dxcam av
 if errorlevel 1 (
   echo.
   echo [注意] 高速化ライブラリは入りませんでした。映像配信は使えますが少し重くなります。

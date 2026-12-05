@@ -16,7 +16,9 @@
     "fps": 60,
     "max_height": 720,
     "quality": 70,
-    "max_inflight": 2
+    "max_inflight": 3,
+    "h264_encoder": "auto",
+    "h264_bitrate": 0
   },
 
   "camera": {

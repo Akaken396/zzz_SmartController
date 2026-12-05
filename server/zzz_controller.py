@@ -33,10 +33,11 @@ from backends import Backend, create_backend  # noqa: E402
 from winutil import GameWindow, is_admin  # noqa: E402
 
 try:
-    from stream import ScreenStreamer, StreamUnavailable  # noqa: E402
+    from stream import ScreenStreamer, StreamUnavailable, Viewer  # noqa: E402
 except Exception:  # pragma: no cover
     ScreenStreamer = None
     StreamUnavailable = RuntimeError
+    Viewer = None
 
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = (ROOT / "web").resolve()
@@ -300,13 +301,9 @@ class ControllerServer:
             await ws.send_json({"t": "err", "msg": self.stream_error or "映像配信は無効です"})
             await ws._send_frame(0x8, b"")
             return
-        loop = asyncio.get_running_loop()
-        new_frame = asyncio.Event()
-        acked = asyncio.Event()
-        inflight: dict[int, float] = {}
-        max_inflight = int(self.config.get("stream", {}).get("max_inflight", 2))
+        queue: asyncio.Queue = asyncio.Queue()
+        viewer = Viewer(asyncio.get_running_loop(), queue)
         log.info("映像の視聴開始: %s", peer)
-        st.add_viewer(loop, new_frame)
 
         async def receiver():
             while True:
@@ -314,40 +311,43 @@ class ControllerServer:
                     m = json.loads(await ws.recv_text())
                 except (WebSocketClosed, ValueError):
                     return
-                if m.get("t") == "a":
-                    inflight.pop(int(m.get("n", -1)), None)
-                    acked.set()
-                elif m.get("t") == "q":
+                t = m.get("t")
+                if t == "a":
+                    st.ack(viewer)
+                elif t == "q":
                     st.set_quality(m.get("quality"), m.get("height"))
+                    codec = st.set_codec(viewer, m.get("codec", "jpeg"))
+                    await ws.send_json({"t": "codec", "codec": codec,
+                                        "encoder": st.h264.name if codec == "h264" and st.h264 else "jpeg"})
+                elif t == "key":
+                    st.request_key(viewer)
 
-        recv_task = asyncio.create_task(receiver())
-        last_id = 0
+        async def stats():
+            while True:
+                await asyncio.sleep(2)
+                await ws.send_json({"t": "stats", **{k: round(v, 1) for k, v in st.stats.items()}})
+
+        await ws.send_json({"t": "info", "desc": st.describe(), "h264": st.h264 is not None})
+        st.add_viewer(viewer)
+        tasks = [asyncio.create_task(receiver()), asyncio.create_task(stats())]
         try:
-            await ws.send_json({"t": "info", "desc": st.describe()})
-            while not recv_task.done() and not ws.closed:
-                # 届いていないフレームが多い間は送らない (遅延が溜まらないように)
-                while len(inflight) >= max_inflight and not recv_task.done():
-                    acked.clear()
-                    try:
-                        await asyncio.wait_for(acked.wait(), 1.0)
-                    except asyncio.TimeoutError:
-                        inflight.clear()  # 応答が無い: 詰まりを解消
+            while not tasks[0].done() and not ws.closed:
                 try:
-                    await asyncio.wait_for(new_frame.wait(), 1.0)
+                    fid, flags, data = await asyncio.wait_for(queue.get(), 1.0)
                 except asyncio.TimeoutError:
                     continue
-                new_frame.clear()
-                fid, data, _size = st.latest()
-                if data is None or fid == last_id:
-                    continue
-                last_id = fid
-                inflight[fid] = time.monotonic()
-                await ws._send_frame(0x2, struct.pack("!I", fid) + data)
+                if not (flags & 2):
+                    # JPEG: 溜まっていたら最新だけ送る (捨てた分は確認済みにする)
+                    while not queue.empty():
+                        st.ack(viewer)
+                        fid, flags, data = queue.get_nowait()
+                await ws._send_frame(0x2, struct.pack("!IB", fid, flags) + data)
         except WebSocketClosed:
             pass
         finally:
-            recv_task.cancel()
-            st.remove_viewer(loop, new_frame)
+            for t in tasks:
+                t.cancel()
+            st.remove_viewer(viewer)
             log.info("映像の視聴終了: %s", peer)
 
     async def _handle(self, s: Session, m) -> None:

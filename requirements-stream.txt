@@ -5,3 +5,5 @@ Pillow
 numpy
 simplejpeg
 dxcam
+# H.264 配信 (USB 接続時になめらか). GPU エンコーダー (NVIDIA/AMD/Intel) か x264 を使う
+av

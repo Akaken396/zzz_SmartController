@@ -13,6 +13,8 @@
 </head>
 <body>
   <div id="pad">
+    <!-- PC の映像 (一番下のレイヤー) -->
+    <canvas id="video" class="hidden"></canvas>
     <!-- 左半分: 移動スティック / 右側: カメラドラッグ -->
     <div id="move-zone" class="zone"></div>
     <div id="camera-zone" class="zone"></div>
@@ -27,6 +29,8 @@
     <div id="topbar">
       <span id="status" class="dot off" title="接続状態"></span>
       <span id="latency">--</span>
+      <span id="vstat"></span>
+      <button id="btn-video" class="tb" aria-label="映像の表示切替">▣</button>
       <button id="btn-fullscreen" class="tb" aria-label="全画面">⛶</button>
       <button id="btn-edit" class="tb" aria-label="配置を編集">⚙</button>
     </div>
@@ -55,6 +59,20 @@
       <label>カメラ感度 <input type="range" id="ed-camsens" min="0.2" max="4" step="0.1"></label>
       <label>スティック半径 <input type="range" id="ed-stickr" min="6" max="22" step="0.5"></label>
       <label class="chk"><input type="checkbox" id="ed-floating"> スティックをタッチ位置に出す</label>
+      <label>映像の画質
+        <select id="ed-vq">
+          <option value="low">低 (540p・軽い)</option>
+          <option value="mid">中 (720p)</option>
+          <option value="high">高 (1080p・USB 接続向け)</option>
+        </select>
+      </label>
+      <label>映像の表示
+        <select id="ed-vfit">
+          <option value="contain">全体を表示 (左右に黒帯)</option>
+          <option value="cover">画面いっぱい (上下が切れる)</option>
+          <option value="fill">引き伸ばす</option>
+        </select>
+      </label>
       <label class="chk"><input type="checkbox" id="ed-haptics"> 振動フィードバック</label>
       <label class="chk"><input type="checkbox" id="ed-labels"> ボタンに文字を表示</label>
       <label class="chk"><input type="checkbox" id="ed-switch-instant"> 交代ボタンを押した瞬間に「次へ」(左右フリック無効)</label>

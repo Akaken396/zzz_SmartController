@@ -5,6 +5,17 @@
   "require_token": true,
   "token": "",
 
+  "stream": {
+    "enabled": true,
+    "monitor": 0,
+    "region": null,
+    "capture": "auto",
+    "fps": 60,
+    "max_height": 720,
+    "quality": 70,
+    "max_inflight": 2
+  },
+
   "camera": {
     "mouse_sensitivity": 1.6,
     "stick_sensitivity": 1.0,

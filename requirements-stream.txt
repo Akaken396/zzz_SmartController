@@ -1,0 +1,7 @@
+# 映像配信 (PC の画面をスマホに映す) 用. install_stream.bat でも入ります.
+mss
+Pillow
+# 高速化 (任意). 入らなくても動きます.
+numpy
+simplejpeg
+dxcam

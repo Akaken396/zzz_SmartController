@@ -20,6 +20,14 @@ html, body {
 }
 
 #pad { position: fixed; inset: 0; }
+#video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: contain;
+  background: #000; pointer-events: none; }
+#video.fit-cover { object-fit: cover; }
+#video.fit-fill { object-fit: fill; }
+body.video-on #move-zone::after, body.video-on #camera-zone::after { display: none; }
+body.video-on #camera-zone { background: none; }
+#vstat { color: #cbd5e1; font-variant-numeric: tabular-nums; }
+#btn-video.on { color: var(--accent); }
 
 /* 操作エリアのうっすらとしたガイド */
 .zone { position: absolute; top: 0; bottom: 0; }
@@ -160,6 +168,8 @@ body.editing .stick { opacity: .9; }
 #editor label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: #cbd5e1; }
 #editor label.chk { flex-direction: row; align-items: center; gap: 6px; }
 #editor input[type=range] { width: 100%; accent-color: var(--accent); }
+#editor select { font: inherit; background: #1f2329; color: var(--fg); border: 1px solid rgba(255,255,255,.2);
+  border-radius: 6px; padding: 4px; }
 .ed-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 8px; }
 #editor button { font: inherit; padding: 6px 16px; border-radius: 8px; border: none;
   background: var(--accent); color: #111; font-weight: 700; }

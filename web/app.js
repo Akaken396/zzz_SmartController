@@ -40,6 +40,7 @@
   const DEFAULT_SETTINGS = {
     opacity: 0.9, camSens: 1.0, stickR: 9.5, floating: false, haptics: true,
     labels: false, switchInstant: false, doubleTapCancel: true,
+    video: true, videoQuality: "mid", videoFit: "contain",
     stick: { ax: "l", x: 42.2, ay: "b", y: 27.7 },
     layout: {},
   };
@@ -86,10 +87,14 @@
         $("#latency").textContent = `${rtt.toFixed(0)} ms`;
       } else if (m.t === "hello") {
         console.log("server backend:", m.backend, m.actions);
+        serverHasStream = !!m.stream;
+        serverStreamError = m.stream_error || "";
+        updateVideo();
       }
     };
     ws.onclose = (ev) => {
       connected = false;
+      updateVideo();
       queue = [];
       const forbidden = ev.code === 1006 && !token;
       const delay = Math.min(5000, 500 * 2 ** retry++);
@@ -510,6 +515,8 @@
       $("#ed-labels").checked = settings.labels;
       $("#ed-switch-instant").checked = settings.switchInstant;
       $("#ed-dbltap").checked = settings.doubleTapCancel;
+      $("#ed-vq").value = settings.videoQuality;
+      $("#ed-vfit").value = settings.videoFit;
       selectButton(null);
     } else {
       for (const el of btnEls.values()) el.classList.remove("selected");
@@ -552,6 +559,8 @@
   $("#ed-labels").addEventListener("change", (e) => { settings.labels = e.target.checked; applyLayout(); });
   $("#ed-switch-instant").addEventListener("change", (e) => { settings.switchInstant = e.target.checked; });
   $("#ed-dbltap").addEventListener("change", (e) => { settings.doubleTapCancel = e.target.checked; });
+  $("#ed-vq").addEventListener("change", (e) => { settings.videoQuality = e.target.value; sendVideoQuality(); });
+  $("#ed-vfit").addEventListener("change", (e) => { settings.videoFit = e.target.value; updateVideo(); });
   $("#ed-reset").addEventListener("click", () => {
     if (!confirm("ボタン配置と設定を初期状態に戻しますか？")) return;
     settings = structuredClone(DEFAULT_SETTINGS);
@@ -574,6 +583,126 @@
   }
 
   function clamp(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
+
+
+  // ------------------------------------------------------------------ 映像
+  const VQ = {
+    low:  { height: 540,  quality: 60 },
+    mid:  { height: 720,  quality: 70 },
+    high: { height: 1080, quality: 80 },
+  };
+  const canvas = $("#video");
+  const ctx2d = canvas.getContext("2d", { alpha: false, desynchronized: true });
+  let serverHasStream = false;
+  let serverStreamError = "";
+  let vws = null;
+  let vRetry = 0;
+  let vTimer = null;
+  let decoding = false;
+  let pending = null;        // { id, blob } 次に描画するフレーム
+  let frames = 0;
+  let fpsT = performance.now();
+
+  function videoWanted() {
+    return settings.video && serverHasStream && !document.hidden && connected;
+  }
+
+  function updateVideo() {
+    $("#btn-video").classList.toggle("on", settings.video);
+    canvas.className = settings.video ? "fit-" + settings.videoFit : "hidden";
+    document.body.classList.toggle("video-on", settings.video && serverHasStream);
+    if (videoWanted()) {
+      if (!vws) openVideo();
+    } else {
+      closeVideo();
+      $("#vstat").textContent = settings.video && connected && !serverHasStream ? "映像なし" : "";
+    }
+  }
+
+  function openVideo() {
+    clearTimeout(vTimer);
+    const proto = location.protocol === "https:" ? "wss" : "ws";
+    const url = `${proto}://${location.host}/video` + (token ? `?token=${encodeURIComponent(token)}` : "");
+    const sock = new WebSocket(url);
+    sock.binaryType = "arraybuffer";
+    vws = sock;
+    sock.onopen = () => { vRetry = 0; sendVideoQuality(); };
+    sock.onmessage = (ev) => {
+      if (typeof ev.data === "string") {
+        const m = JSON.parse(ev.data);
+        if (m.t === "err") { serverStreamError = m.msg; console.warn("video:", m.msg); }
+        if (m.t === "info") console.log("video:", m.desc);
+        return;
+      }
+      const id = new DataView(ev.data).getUint32(0);
+      const blob = new Blob([new Uint8Array(ev.data, 4)], { type: "image/jpeg" });
+      if (pending) ackFrame(pending.id); // 描画が追いつかない: 古い方は捨てる
+      pending = { id, blob };
+      if (!decoding) drawNext();
+    };
+    sock.onclose = () => {
+      if (vws === sock) vws = null;
+      pending = null;
+      if (videoWanted()) {
+        vTimer = setTimeout(updateVideo, Math.min(5000, 500 * 2 ** vRetry++));
+      }
+    };
+  }
+
+  function closeVideo() {
+    clearTimeout(vTimer);
+    if (vws) { const s = vws; vws = null; s.close(); }
+    pending = null;
+  }
+
+  function ackFrame(id) {
+    if (vws && vws.readyState === 1) vws.send(JSON.stringify({ t: "a", n: id }));
+  }
+
+  function sendVideoQuality() {
+    const q = VQ[settings.videoQuality] || VQ.mid;
+    if (vws && vws.readyState === 1) vws.send(JSON.stringify({ t: "q", quality: q.quality, height: q.height }));
+  }
+
+  async function drawNext() {
+    decoding = true;
+    while (pending) {
+      const { id, blob } = pending;
+      pending = null;
+      try {
+        const bmp = await createImageBitmap(blob);
+        if (canvas.width !== bmp.width || canvas.height !== bmp.height) {
+          canvas.width = bmp.width;
+          canvas.height = bmp.height;
+        }
+        ctx2d.drawImage(bmp, 0, 0);
+        bmp.close();
+        frames++;
+      } catch (e) {
+        console.warn("frame decode failed", e);
+      }
+      ackFrame(id);
+    }
+    decoding = false;
+  }
+
+  setInterval(() => {
+    const now = performance.now();
+    const fps = (frames * 1000) / (now - fpsT);
+    frames = 0; fpsT = now;
+    if (vws && vws.readyState === 1) $("#vstat").textContent = `映像 ${fps.toFixed(0)}fps`;
+  }, 1000);
+
+  $("#btn-video").addEventListener("click", () => {
+    settings.video = !settings.video;
+    saveSettings();
+    if (settings.video && !serverHasStream && connected) {
+      alert("PC 側で映像配信が使えません。\n" + (serverStreamError || "") +
+            "\n\nPC で install_stream.bat を実行してからサーバーを起動し直してください。");
+    }
+    updateVideo();
+  });
+  document.addEventListener("visibilitychange", updateVideo);
 
   // ------------------------------------------------------------------ 起動
   buildButtons();

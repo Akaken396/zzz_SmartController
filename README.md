@@ -60,6 +60,34 @@ python server/zzz_controller.py
 - **iPhone (Safari)**: 全画面 API が使えないため、共有 →「ホーム画面に追加」してから起動すると全画面になります
 - 画面の自動回転をオンにして横向きで使ってください
 
+## PC の映像をスマホに映す
+
+コントローラーの背景に PC の画面を映し, スマホ版のように映像の上のボタンで遊べます。
+
+1. `install_stream.bat` を実行 (初回のみ。映像用ライブラリが入ります)
+2. `start.bat` を起動すると `映像配信: 有効` と表示されます
+3. スマホで開くと背景に PC の画面が映ります。上部の ▣ で表示のオン/オフ
+
+- 音は PC 側から出ます (スマホには届きません)
+- ⚙ で画質 (低 540p / 中 720p / 高 1080p) と表示方法 (黒帯あり / 画面いっぱい / 引き伸ばし) を変更できます
+- 通信が追いつかないときは古いフレームを捨てて, 遅延が溜まらないようにしています。カクつく場合は画質を下げるか USB 接続にしてください
+- ゲームは「フルスクリーン」より「ボーダーレス (ウィンドウ化フルスクリーン)」の方が確実に映ります
+- 映したい範囲は `config.json` の `stream` で変更できます (`monitor`: モニター番号, `region`: `[左, 上, 右, 下]`, `fps`, `max_height`, `quality`)
+
+## USB で接続する (Android)
+
+Wi-Fi より遅延が小さく, 映像も安定します。
+
+1. スマホの「設定」→「デバイス情報」→「ビルド番号」を 7 回タップして開発者向けオプションを有効化し,
+   「開発者向けオプション」→「**USB デバッグ**」をオン
+2. [SDK Platform-Tools for Windows](https://developer.android.com/tools/releases/platform-tools) をダウンロードし,
+   展開した `platform-tools` フォルダをこのツールのフォルダに置く
+3. スマホを USB ケーブルでつなぎ, `usb_android.bat` を実行 (スマホに出る「USB デバッグを許可」を許可)
+4. `start.bat` を起動し, スマホのブラウザで `http://localhost:8765/?token=...` を開く (サーバーの画面に表示されます)
+
+ケーブルを抜き差ししたら `usb_android.bat` をもう一度実行してください。
+iPhone は「インターネット共有」を USB で使うと有線になりますが, 携帯会社の契約によっては使えません。
+
 ## 設定 (`config.json`)
 
 | 項目 | 説明 |
@@ -117,6 +145,7 @@ pip install vgamepad
 - **カメラが速すぎる / 遅すぎる**: ⚙ のカメラ感度、または `camera.mouse_sensitivity` を調整
 - **キーが押しっぱなしになった**: 通信が 1.5 秒途絶えるか、スマホの画面を閉じると自動で全て離します
 - **ポート 8765 は既に使われています**: サーバーのウィンドウが既に開いていないか確認するか, `config.json` の `port` を変更
+- **映像が映らない / 真っ黒**: サーバー起動時のログを確認。`映像配信は無効です` なら `install_stream.bat` を実行。真っ黒ならゲームをボーダーレス表示に
 - **動作確認だけしたい**: `python server/zzz_controller.py --backend dummy -v` で受信した操作がログに表示されます
 
 ## 構成
@@ -124,6 +153,9 @@ pip install vgamepad
 ```
 server/zzz_controller.py  サーバー本体 (HTTP + WebSocket, 標準ライブラリのみ)
 server/backends.py        入力バックエンド (SendInput / vgamepad / dummy)
+server/stream.py          画面キャプチャ + JPEG 配信
+install_stream.bat        映像配信用ライブラリのインストール
+usb_android.bat           Android を USB で接続 (adb reverse)
 web/                      スマホ用コントローラー画面 (HTML/CSS/JS)
 config.json               設定
 start.bat                 Windows 用起動スクリプト

@@ -31,6 +31,12 @@ from urllib.parse import parse_qs, unquote, urlsplit
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from backends import Backend, create_backend  # noqa: E402
 
+try:
+    from stream import ScreenStreamer, StreamUnavailable  # noqa: E402
+except Exception:  # pragma: no cover
+    ScreenStreamer = None
+    StreamUnavailable = RuntimeError
+
 ROOT = Path(__file__).resolve().parent.parent
 WEB_DIR = (ROOT / "web").resolve()
 DEFAULT_CONFIG = ROOT / "config.json"
@@ -144,11 +150,14 @@ class Session:
 
 
 class ControllerServer:
-    def __init__(self, backend: Backend, config: dict, token: str | None):
+    def __init__(self, backend: Backend, config: dict, token: str | None, streamer=None,
+                 stream_error: str = ""):
         self.backend = backend
         self.config = config
         self.token = token
         self.sessions: set[Session] = set()
+        self.streamer = streamer
+        self.stream_error = stream_error
 
     def _known_actions(self) -> list[str]:
         key = "gamepad" if self.backend.name == "gamepad" else "keyboard"
@@ -183,8 +192,11 @@ class ControllerServer:
             url = urlsplit(target)
             query = {k: v[0] for k, v in parse_qs(url.query).items()}
 
-            if url.path == "/ws" and "websocket" in headers.get("upgrade", "").lower():
+            is_ws = "websocket" in headers.get("upgrade", "").lower()
+            if url.path == "/ws" and is_ws:
                 await self._websocket(reader, writer, headers, query, peer)
+            elif url.path == "/video" and is_ws:
+                await self._video(reader, writer, headers, query, peer)
             elif method in ("GET", "HEAD"):
                 await self._static(writer, url.path, method == "HEAD")
             else:
@@ -228,24 +240,30 @@ class ControllerServer:
         await self._respond(writer, 200, body, ctype, head_only)
 
     # ------------------------------------------------------------- websocket
-    async def _websocket(self, reader, writer, headers, query, peer):
+    async def _accept_ws(self, reader, writer, headers, query, peer) -> WebSocket | None:
         if self.token and query.get("token") != self.token:
             log.warning("トークン不一致の接続を拒否しました: %s", peer)
             await self._respond(writer, 403, b"invalid token")
-            return
+            return None
         key = headers.get("sec-websocket-key", "")
         accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
         writer.write((
             "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
             f"Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").encode())
         await writer.drain()
+        return WebSocket(reader, writer)
 
-        ws = WebSocket(reader, writer)
+    async def _websocket(self, reader, writer, headers, query, peer):
+        ws = await self._accept_ws(reader, writer, headers, query, peer)
+        if ws is None:
+            return
         s = Session(ws, peer)
         self.sessions.add(s)
         log.info("接続: %s (%d 台)", peer, len(self.sessions))
         await ws.send_json({"t": "hello", "backend": self.backend.name,
-                            "actions": self._known_actions()})
+                            "actions": self._known_actions(),
+                            "stream": self.streamer is not None,
+                            "stream_error": self.stream_error})
         try:
             while True:
                 text = await ws.recv_text()
@@ -261,6 +279,66 @@ class ControllerServer:
             self._release_session(s)
             self.sessions.discard(s)
             log.info("切断: %s (%d 台)", peer, len(self.sessions))
+
+    # ----------------------------------------------------------------- video
+    async def _video(self, reader, writer, headers, query, peer):
+        ws = await self._accept_ws(reader, writer, headers, query, peer)
+        if ws is None:
+            return
+        st = self.streamer
+        if st is None:
+            await ws.send_json({"t": "err", "msg": self.stream_error or "映像配信は無効です"})
+            await ws._send_frame(0x8, b"")
+            return
+        loop = asyncio.get_running_loop()
+        new_frame = asyncio.Event()
+        acked = asyncio.Event()
+        inflight: dict[int, float] = {}
+        max_inflight = int(self.config.get("stream", {}).get("max_inflight", 2))
+        log.info("映像の視聴開始: %s", peer)
+        st.add_viewer(loop, new_frame)
+
+        async def receiver():
+            while True:
+                try:
+                    m = json.loads(await ws.recv_text())
+                except (WebSocketClosed, ValueError):
+                    return
+                if m.get("t") == "a":
+                    inflight.pop(int(m.get("n", -1)), None)
+                    acked.set()
+                elif m.get("t") == "q":
+                    st.set_quality(m.get("quality"), m.get("height"))
+
+        recv_task = asyncio.create_task(receiver())
+        last_id = 0
+        try:
+            await ws.send_json({"t": "info", "desc": st.describe()})
+            while not recv_task.done() and not ws.closed:
+                # 届いていないフレームが多い間は送らない (遅延が溜まらないように)
+                while len(inflight) >= max_inflight and not recv_task.done():
+                    acked.clear()
+                    try:
+                        await asyncio.wait_for(acked.wait(), 1.0)
+                    except asyncio.TimeoutError:
+                        inflight.clear()  # 応答が無い: 詰まりを解消
+                try:
+                    await asyncio.wait_for(new_frame.wait(), 1.0)
+                except asyncio.TimeoutError:
+                    continue
+                new_frame.clear()
+                fid, data, _size = st.latest()
+                if data is None or fid == last_id:
+                    continue
+                last_id = fid
+                inflight[fid] = time.monotonic()
+                await ws._send_frame(0x2, struct.pack("!I", fid) + data)
+        except WebSocketClosed:
+            pass
+        finally:
+            recv_task.cancel()
+            st.remove_viewer(loop, new_frame)
+            log.info("映像の視聴終了: %s", peer)
 
     async def _handle(self, s: Session, m) -> None:
         # 1 つのメッセージに複数の操作をまとめて送れる
@@ -364,6 +442,9 @@ def main(argv=None) -> int:
     ap.add_argument("--port", type=int, default=None)
     ap.add_argument("--no-token", action="store_true",
                     help="接続トークンを無効化する (信頼できるネットワークのみ)")
+    ap.add_argument("--no-stream", action="store_true", help="映像配信を使わない")
+    ap.add_argument("--test-pattern", action="store_true",
+                    help="画面の代わりにテスト映像を配信する (動作確認用)")
     ap.add_argument("-v", "--verbose", action="store_true")
     args = ap.parse_args(argv)
 
@@ -399,16 +480,44 @@ def main(argv=None) -> int:
     use_token = config.get("require_token", True) and not args.no_token
     token = (config.get("token") or secrets.token_urlsafe(6)) if use_token else None
 
-    server = ControllerServer(backend, config, token)
+    streamer, stream_error = None, ""
+    scfg = config.get("stream", {})
+    if args.no_stream:
+        scfg = {**scfg, "enabled": False}
+    if args.test_pattern:
+        scfg = {**scfg, "enabled": True, "capture": "test"}
+    if scfg.get("enabled", True):
+        if ScreenStreamer is None:
+            stream_error = "stream.py を読み込めません"
+        else:
+            try:
+                streamer = ScreenStreamer(scfg)
+                streamer.start()
+                log.info("映像配信: 有効 (%s)", streamer.describe())
+            except Exception as e:
+                streamer = None
+                stream_error = str(e)
+                missing = isinstance(e, StreamUnavailable) or isinstance(e, ImportError)
+                log.warning("映像配信は無効です: %s", e)
+                if missing:
+                    log.warning("  → 映像を映すには install_stream.bat を実行してください "
+                                "(コントローラーはこのまま使えます)")
+    else:
+        stream_error = "config.json で映像配信が無効になっています"
+
+    server = ControllerServer(backend, config, token, streamer, stream_error)
     print()
     print("=" * 60)
     print(f" ZZZ Smart Controller  (backend: {backend.name})")
     print(" スマホを PC と同じ Wi-Fi に接続し, 下の URL を開いてください")
     urls = []
+    q = f"?token={token}" if token else ""
     for ip in lan_addresses():
-        url = f"http://{ip}:{port}/" + (f"?token={token}" if token else "")
+        url = f"http://{ip}:{port}/{q}"
         urls.append(url)
         print("   ", url)
+    print(" USB 接続 (Android, usb_android.bat 実行後):")
+    print(f"    http://localhost:{port}/{q}")
     print("=" * 60)
     if urls:
         print_qr(urls[0])

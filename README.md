@@ -94,7 +94,7 @@ iPhone は「インターネット共有」を USB で使うと有線になり�
 |---|---|
 | `backend` | `keyboard` (既定・ドライバ不要) / `gamepad` (仮想 Xbox コントローラー) / `dummy` (入力を送らず確認だけ) |
 | `port` | 待ち受けポート (既定 8765) |
-| `require_token` / `token` | 接続用トークン。空なら起動ごとにランダム生成。固定したい場合は文字列を入れる |
+| `require_token` / `token` | 接続用トークン。空なら初回起動時に作って `.token` ファイルに保存し, 次回からも同じ URL で開けます (変えたいときは `.token` を削除)。文字列を入れるとそれを使います |
 | `camera.mouse_sensitivity` | ドラッグ 1px あたりのマウス移動量 (keyboard 時) |
 | `camera.stick_sensitivity` | ドラッグ速度→右スティック倒し量の係数 (gamepad 時) |
 | `camera.invert_y` | カメラ上下反転 |
@@ -144,6 +144,7 @@ pip install vgamepad
   ログに `SendInput failed` が出ていれば権限不足です
 - **カメラが速すぎる / 遅すぎる**: ⚙ のカメラ感度、または `camera.mouse_sensitivity` を調整
 - **キーが押しっぱなしになった**: 通信が 1.5 秒途絶えるか、スマホの画面を閉じると自動で全て離します
+- **スマホに「接続を拒否されました (トークンが違います)」と出る / ログに `トークン不一致` と出る**: 古い URL を開いています。サーバー画面に表示された URL を開き直してください
 - **ポート 8765 は既に使われています**: サーバーのウィンドウが既に開いていないか確認するか, `config.json` の `port` を変更
 - **映像が映らない / 真っ黒**: サーバー起動時のログを確認。`映像配信は無効です` なら `install_stream.bat` を実行。真っ黒ならゲームをボーダーレス表示に
 - **動作確認だけしたい**: `python server/zzz_controller.py --backend dummy -v` で受信した操作がログに表示されます

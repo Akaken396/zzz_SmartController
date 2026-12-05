@@ -52,7 +52,13 @@
 
   const $ = (q) => document.querySelector(q);
   const params = new URLSearchParams(location.search);
-  const token = params.get("token") || "";
+  // URL の token をスマホに覚えておく (ホーム画面から開いた時など token が無くても繋がるように)
+  const TOKEN_KEY = "zzz-smart-controller-token";
+  let token = params.get("token") || "";
+  try {
+    if (token) localStorage.setItem(TOKEN_KEY, token);
+    else token = localStorage.getItem(TOKEN_KEY) || "";
+  } catch (_) {}
 
   let settings = loadSettings();
 
@@ -96,11 +102,17 @@
       connected = false;
       updateVideo();
       queue = [];
-      const forbidden = ev.code === 1006 && !token;
       const delay = Math.min(5000, 500 * 2 ** retry++);
-      setStatus("off", forbidden
-        ? "接続できません。PC に表示された URL (token 付き) を開いてください"
-        : `切断されました。${(delay / 1000).toFixed(1)} 秒後に再接続します…`);
+      setStatus("off", `切断されました。${(delay / 1000).toFixed(1)} 秒後に再接続します…`);
+      // トークン違いで拒否されたのか確認する
+      fetch("/api/check?token=" + encodeURIComponent(token), { cache: "no-store" })
+        .then((r) => {
+          if (r.status === 403) {
+            setStatus("off", "接続を拒否されました (トークンが違います)。\n" +
+              "PC のサーバー画面に表示されている最新の URL を開き直してください。");
+          }
+        })
+        .catch(() => {});
       setTimeout(connect, delay);
     };
     ws.onerror = () => {};

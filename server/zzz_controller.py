@@ -197,6 +197,9 @@ class ControllerServer:
                 await self._websocket(reader, writer, headers, query, peer)
             elif url.path == "/video" and is_ws:
                 await self._video(reader, writer, headers, query, peer)
+            elif url.path == "/api/check":
+                ok = not self.token or query.get("token") == self.token
+                await self._respond(writer, 200 if ok else 403, b"ok" if ok else b"invalid token")
             elif method in ("GET", "HEAD"):
                 await self._static(writer, url.path, method == "HEAD")
             else:
@@ -434,6 +437,27 @@ def print_qr(url: str) -> None:
         pass  # QR コードは無くても動く
 
 
+TOKEN_FILE = ROOT / ".token"
+
+
+def load_or_create_token() -> str:
+    """トークンを .token ファイルに保存して使い回す.
+    (起動のたびに変わるとスマホのブックマークやホーム画面から開けなくなるため)
+    変えたいときは .token を削除する."""
+    try:
+        t = TOKEN_FILE.read_text(encoding="utf-8").strip()
+        if t:
+            return t
+    except OSError:
+        pass
+    t = secrets.token_urlsafe(6)
+    try:
+        TOKEN_FILE.write_text(t, encoding="utf-8")
+    except OSError as e:
+        log.warning("トークンを保存できません (%s)。起動のたびに URL が変わります", e)
+    return t
+
+
 def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="ZZZ Smart Controller server")
     ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
@@ -478,7 +502,7 @@ def main(argv=None) -> int:
         return 1
 
     use_token = config.get("require_token", True) and not args.no_token
-    token = (config.get("token") or secrets.token_urlsafe(6)) if use_token else None
+    token = (config.get("token") or load_or_create_token()) if use_token else None
 
     streamer, stream_error = None, ""
     scfg = config.get("stream", {})

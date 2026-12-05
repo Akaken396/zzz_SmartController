@@ -137,7 +137,7 @@ body.no-labels .btn .ic { font-size: .5em; }
   position: absolute; inset: 0; display: flex; align-items: center; justify-content: center;
   background: rgba(0,0,0,.55); z-index: 40;
 }
-.conn-box { text-align: center; font-size: 3.2vmin; }
+.conn-box { text-align: center; font-size: 3.2vmin; white-space: pre-line; padding: 0 4vw; }
 .spinner {
   width: 8vmin; height: 8vmin; margin: 0 auto 2vmin; border-radius: 50%;
   border: .8vmin solid rgba(255,255,255,.2); border-top-color: var(--accent);

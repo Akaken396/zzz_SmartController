@@ -4,39 +4,138 @@
 WebSocket 経由で受け取った操作を PC のキーボード/マウス入力
 (または仮想 Xbox コントローラー) に変換する.
 
-    python server/zzz_controller.py              # config.json の設定で起動
-    python server/zzz_controller.py --backend dummy   # 入力を送らず動作確認だけ
+Python 標準ライブラリだけで動く (pip install 不要).
+
+    python server/zzz_controller.py                  # config.json の設定で起動
+    python server/zzz_controller.py --backend dummy  # 入力を送らず動作確認だけ
 """
 
 from __future__ import annotations
 
 import argparse
 import asyncio
+import base64
+import hashlib
 import json
 import logging
+import mimetypes
 import secrets
 import socket
+import struct
 import sys
 import time
+import traceback
 from pathlib import Path
-
-from aiohttp import WSMsgType, web
+from urllib.parse import parse_qs, unquote, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 from backends import Backend, create_backend  # noqa: E402
 
 ROOT = Path(__file__).resolve().parent.parent
-WEB_DIR = ROOT / "web"
+WEB_DIR = (ROOT / "web").resolve()
 DEFAULT_CONFIG = ROOT / "config.json"
 
 log = logging.getLogger("zzz")
 
 # 通信が途絶えたとみなすまでの秒数 (押しっぱなし防止)
 STALE_SECONDS = 1.5
+# この秒数なにも受信しなければ接続を切る (クライアントは 0.5 秒ごとに ping を送る)
+READ_TIMEOUT = 10.0
+MAX_MESSAGE = 64 * 1024
+WS_GUID = "258EAFA5-E914-47DA-95CA-C5AB0DC85B11"
+
+CONTENT_TYPES = {
+    ".html": "text/html; charset=utf-8",
+    ".css": "text/css; charset=utf-8",
+    ".js": "text/javascript; charset=utf-8",
+    ".json": "application/json; charset=utf-8",
+    ".png": "image/png",
+    ".svg": "image/svg+xml",
+    ".ico": "image/x-icon",
+}
 
 
+# ---------------------------------------------------------------------------
+# 最小限の WebSocket (RFC 6455) 実装
+# ---------------------------------------------------------------------------
+class WebSocketClosed(Exception):
+    pass
+
+
+class WebSocket:
+    def __init__(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        self.reader = reader
+        self.writer = writer
+        self.closed = False
+        self._lock = asyncio.Lock()
+
+    async def recv_text(self) -> str:
+        """テキストメッセージを 1 つ受信する. ping/pong/close は内部で処理."""
+        chunks: list[bytes] = []
+        while True:
+            fin, opcode, payload = await self._read_frame()
+            if opcode == 0x8:  # close
+                await self._send_frame(0x8, payload[:2])
+                raise WebSocketClosed()
+            if opcode == 0x9:  # ping
+                await self._send_frame(0xA, payload)
+                continue
+            if opcode == 0xA:  # pong
+                continue
+            if opcode in (0x1, 0x2, 0x0):
+                chunks.append(payload)
+                if sum(map(len, chunks)) > MAX_MESSAGE:
+                    raise WebSocketClosed("message too large")
+                if fin:
+                    return b"".join(chunks).decode("utf-8", "replace")
+                continue
+            raise WebSocketClosed(f"unknown opcode {opcode}")
+
+    async def _read_frame(self) -> tuple[bool, int, bytes]:
+        try:
+            head = await asyncio.wait_for(self.reader.readexactly(2), READ_TIMEOUT)
+            b1, b2 = head
+            n = b2 & 0x7F
+            if n == 126:
+                n = struct.unpack("!H", await self.reader.readexactly(2))[0]
+            elif n == 127:
+                n = struct.unpack("!Q", await self.reader.readexactly(8))[0]
+            if n > MAX_MESSAGE:
+                raise WebSocketClosed("frame too large")
+            mask = await self.reader.readexactly(4) if b2 & 0x80 else None
+            data = await self.reader.readexactly(n)
+        except (asyncio.IncompleteReadError, asyncio.TimeoutError, ConnectionError, OSError):
+            raise WebSocketClosed()
+        if mask:
+            data = bytes(b ^ mask[i & 3] for i, b in enumerate(data))
+        return bool(b1 & 0x80), b1 & 0x0F, data
+
+    async def _send_frame(self, opcode: int, payload: bytes) -> None:
+        if self.closed:
+            return
+        n = len(payload)
+        if n < 126:
+            header = struct.pack("!BB", 0x80 | opcode, n)
+        elif n < 65536:
+            header = struct.pack("!BBH", 0x80 | opcode, 126, n)
+        else:
+            header = struct.pack("!BBQ", 0x80 | opcode, 127, n)
+        async with self._lock:
+            try:
+                self.writer.write(header + payload)
+                await self.writer.drain()
+            except (ConnectionError, OSError):
+                self.closed = True
+
+    async def send_json(self, obj) -> None:
+        await self._send_frame(0x1, json.dumps(obj, ensure_ascii=False).encode("utf-8"))
+
+
+# ---------------------------------------------------------------------------
+# コントローラーサーバー
+# ---------------------------------------------------------------------------
 class Session:
-    def __init__(self, ws: web.WebSocketResponse, peer: str):
+    def __init__(self, ws: WebSocket, peer: str):
         self.ws = ws
         self.peer = peer
         self.held: set[str] = set()
@@ -51,70 +150,123 @@ class ControllerServer:
         self.token = token
         self.sessions: set[Session] = set()
 
+    def _known_actions(self) -> list[str]:
+        key = "gamepad" if self.backend.name == "gamepad" else "keyboard"
+        return sorted(self.config[key]["actions"])
+
     # ------------------------------------------------------------------ http
-    def make_app(self) -> web.Application:
-        app = web.Application(middlewares=[self._no_cache])
-        app.router.add_get("/", self.index)
-        app.router.add_get("/ws", self.websocket)
-        app.router.add_get("/api/info", self.info)
-        app.router.add_static("/", WEB_DIR, show_index=False)
-        app.on_startup.append(self._start_ticker)
-        app.on_cleanup.append(self._stop_ticker)
-        return app
+    async def handle_conn(self, reader: asyncio.StreamReader, writer: asyncio.StreamWriter):
+        peer = writer.get_extra_info("peername")
+        peer = peer[0] if peer else "?"
+        sock = writer.get_extra_info("socket")
+        if sock is not None:
+            try:
+                sock.setsockopt(socket.IPPROTO_TCP, socket.TCP_NODELAY, 1)
+            except OSError:
+                pass
+        try:
+            try:
+                raw = await asyncio.wait_for(reader.readuntil(b"\r\n\r\n"), 10)
+            except (asyncio.IncompleteReadError, asyncio.LimitOverrunError,
+                    asyncio.TimeoutError, ConnectionError, OSError):
+                return
+            lines = raw.decode("latin-1").split("\r\n")
+            parts = lines[0].split(" ")
+            if len(parts) < 2:
+                return
+            method, target = parts[0], parts[1]
+            headers = {}
+            for line in lines[1:]:
+                if ":" in line:
+                    k, v = line.split(":", 1)
+                    headers[k.strip().lower()] = v.strip()
+            url = urlsplit(target)
+            query = {k: v[0] for k, v in parse_qs(url.query).items()}
 
-    @web.middleware
-    async def _no_cache(self, request, handler):
-        resp = await handler(request)
-        resp.headers["Cache-Control"] = "no-store"
-        return resp
+            if url.path == "/ws" and "websocket" in headers.get("upgrade", "").lower():
+                await self._websocket(reader, writer, headers, query, peer)
+            elif method in ("GET", "HEAD"):
+                await self._static(writer, url.path, method == "HEAD")
+            else:
+                await self._respond(writer, 405, b"method not allowed")
+        except Exception:
+            log.exception("接続処理でエラー")
+        finally:
+            try:
+                writer.close()
+            except Exception:
+                pass
 
-    async def index(self, request: web.Request):
-        return web.FileResponse(WEB_DIR / "index.html")
+    async def _respond(self, writer, status: int, body: bytes,
+                       ctype: str = "text/plain; charset=utf-8", head_only=False):
+        reason = {200: "OK", 403: "Forbidden", 404: "Not Found",
+                  405: "Method Not Allowed"}.get(status, "OK")
+        hdr = (f"HTTP/1.1 {status} {reason}\r\nContent-Type: {ctype}\r\n"
+               f"Content-Length: {len(body)}\r\nCache-Control: no-store\r\n"
+               "Connection: close\r\n\r\n").encode()
+        writer.write(hdr + (b"" if head_only else body))
+        try:
+            await writer.drain()
+        except (ConnectionError, OSError):
+            pass
 
-    async def info(self, request: web.Request):
-        return web.json_response({
-            "backend": self.backend.name,
-            "actions": sorted(self._known_actions()),
-        })
-
-    def _known_actions(self) -> set[str]:
-        key = "keyboard" if self.backend.name != "gamepad" else "gamepad"
-        return set(self.config[key]["actions"])
+    async def _static(self, writer, path: str, head_only: bool):
+        path = unquote(path)
+        if path in ("", "/"):
+            path = "/index.html"
+        try:
+            f = (WEB_DIR / path.lstrip("/")).resolve()
+            f.relative_to(WEB_DIR)  # web/ の外は見せない
+            if not f.is_file():
+                raise FileNotFoundError
+            body = f.read_bytes()
+        except (ValueError, OSError):
+            await self._respond(writer, 404, b"not found")
+            return
+        ctype = CONTENT_TYPES.get(f.suffix.lower()) or \
+            mimetypes.guess_type(f.name)[0] or "application/octet-stream"
+        await self._respond(writer, 200, body, ctype, head_only)
 
     # ------------------------------------------------------------- websocket
-    async def websocket(self, request: web.Request):
-        if self.token and request.query.get("token") != self.token:
-            log.warning("トークン不一致の接続を拒否しました: %s", request.remote)
-            raise web.HTTPForbidden(text="invalid token")
+    async def _websocket(self, reader, writer, headers, query, peer):
+        if self.token and query.get("token") != self.token:
+            log.warning("トークン不一致の接続を拒否しました: %s", peer)
+            await self._respond(writer, 403, b"invalid token")
+            return
+        key = headers.get("sec-websocket-key", "")
+        accept = base64.b64encode(hashlib.sha1((key + WS_GUID).encode()).digest()).decode()
+        writer.write((
+            "HTTP/1.1 101 Switching Protocols\r\nUpgrade: websocket\r\n"
+            f"Connection: Upgrade\r\nSec-WebSocket-Accept: {accept}\r\n\r\n").encode())
+        await writer.drain()
 
-        ws = web.WebSocketResponse(heartbeat=5.0, max_msg_size=64 * 1024)
-        await ws.prepare(request)
-        s = Session(ws, request.remote or "?")
+        ws = WebSocket(reader, writer)
+        s = Session(ws, peer)
         self.sessions.add(s)
-        log.info("接続: %s (%d 台)", s.peer, len(self.sessions))
+        log.info("接続: %s (%d 台)", peer, len(self.sessions))
         await ws.send_json({"t": "hello", "backend": self.backend.name,
-                            "actions": sorted(self._known_actions())})
+                            "actions": self._known_actions()})
         try:
-            async for msg in ws:
-                if msg.type == WSMsgType.TEXT:
-                    s.last_seen = time.monotonic()
-                    try:
-                        self._handle(s, json.loads(msg.data))
-                    except Exception:  # 1 メッセージの失敗で切断しない
-                        log.exception("メッセージ処理に失敗: %r", msg.data[:200])
-                elif msg.type == WSMsgType.ERROR:
-                    break
+            while True:
+                text = await ws.recv_text()
+                s.last_seen = time.monotonic()
+                try:
+                    await self._handle(s, json.loads(text))
+                except Exception:  # 1 メッセージの失敗で切断しない
+                    log.exception("メッセージ処理に失敗: %r", text[:200])
+        except WebSocketClosed:
+            pass
         finally:
+            ws.closed = True
             self._release_session(s)
             self.sessions.discard(s)
-            log.info("切断: %s (%d 台)", s.peer, len(self.sessions))
-        return ws
+            log.info("切断: %s (%d 台)", peer, len(self.sessions))
 
-    def _handle(self, s: Session, m) -> None:
-        # 1 つの WebSocket フレームに複数メッセージをまとめて送れる
+    async def _handle(self, s: Session, m) -> None:
+        # 1 つのメッセージに複数の操作をまとめて送れる
         if isinstance(m, list):
             for item in m:
-                self._handle(s, item)
+                await self._handle(s, item)
             return
         t = m.get("t")
         if t == "d":  # button down
@@ -134,8 +286,7 @@ class ControllerServer:
             if abs(dx) < 2000 and abs(dy) < 2000:
                 self.backend.camera(dx, dy)
         elif t == "p":  # ping
-            if not s.ws.closed:
-                asyncio.ensure_future(s.ws.send_json({"t": "p", "n": m.get("n")}))
+            await s.ws.send_json({"t": "p", "n": m.get("n")})
         elif t == "r":  # release all (画面が非表示になった時など)
             self._release_session(s)
 
@@ -148,14 +299,7 @@ class ControllerServer:
             s.moving = False
 
     # ---------------------------------------------------------------- ticker
-    async def _start_ticker(self, app):
-        app["ticker"] = asyncio.create_task(self._ticker())
-
-    async def _stop_ticker(self, app):
-        app["ticker"].cancel()
-        self.backend.release_all()
-
-    async def _ticker(self):
+    async def ticker(self):
         while True:
             await asyncio.sleep(1 / 60)
             try:
@@ -167,6 +311,16 @@ class ControllerServer:
                         self._release_session(s)
             except Exception:
                 log.exception("tick error")
+
+    async def serve(self, host: str, port: int):
+        server = await asyncio.start_server(self.handle_conn, host, port)
+        tick = asyncio.create_task(self.ticker())
+        try:
+            async with server:
+                await server.serve_forever()
+        finally:
+            tick.cancel()
+            self.backend.release_all()
 
 
 def _clamp(v: float) -> float:
@@ -193,22 +347,16 @@ def lan_addresses() -> list[str]:
 
 def print_qr(url: str) -> None:
     try:
-        import qrcode  # 任意依存
-    except ImportError:
-        print("  (pip install qrcode で QR コードを表示できます)")
-        return
-    qr = qrcode.QRCode(border=1)
-    qr.add_data(url)
-    qr.make(fit=True)
-    qr.print_ascii(invert=True)
+        import qrcode  # 任意 (pip install qrcode)
+        qr = qrcode.QRCode(border=1)
+        qr.add_data(url)
+        qr.make(fit=True)
+        qr.print_ascii(invert=True)
+    except Exception:
+        pass  # QR コードは無くても動く
 
 
-def load_config(path: Path) -> dict:
-    with open(path, encoding="utf-8") as f:
-        return json.load(f)
-
-
-def main(argv=None) -> None:
+def main(argv=None) -> int:
     ap = argparse.ArgumentParser(description="ZZZ Smart Controller server")
     ap.add_argument("--config", type=Path, default=DEFAULT_CONFIG)
     ap.add_argument("--backend", choices=["keyboard", "gamepad", "dummy"])
@@ -221,9 +369,23 @@ def main(argv=None) -> None:
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)s %(message)s", datefmt="%H:%M:%S")
-    logging.getLogger("aiohttp.access").setLevel(logging.WARNING)
+    logging.getLogger("asyncio").setLevel(logging.WARNING)
 
-    config = load_config(args.config)
+    if sys.version_info < (3, 8):
+        log.error("Python 3.8 以上が必要です (現在: %s)", sys.version.split()[0])
+        return 1
+
+    try:
+        with open(args.config, encoding="utf-8-sig") as f:
+            config = json.load(f)
+    except FileNotFoundError:
+        log.error("設定ファイルが見つかりません: %s", args.config)
+        return 1
+    except json.JSONDecodeError as e:
+        log.error("config.json の書き方に誤りがあります (%d 行目 %d 文字目): %s",
+                  e.lineno, e.colno, e.msg)
+        return 1
+
     backend_name = args.backend or config.get("backend", "keyboard")
     host = args.host or config.get("host", "0.0.0.0")
     port = args.port or int(config.get("port", 8765))
@@ -232,7 +394,7 @@ def main(argv=None) -> None:
         backend = create_backend(backend_name, config)
     except Exception as e:
         log.error("バックエンド %s を初期化できません: %s", backend_name, e)
-        sys.exit(1)
+        return 1
 
     use_token = config.get("require_token", True) and not args.no_token
     token = (config.get("token") or secrets.token_urlsafe(6)) if use_token else None
@@ -250,11 +412,28 @@ def main(argv=None) -> None:
     print("=" * 60)
     if urls:
         print_qr(urls[0])
-    print(" Ctrl+C で終了")
-    print()
+    print(" このウィンドウを閉じるか Ctrl+C で終了")
+    print(flush=True)
 
-    web.run_app(server.make_app(), host=host, port=port, print=None)
+    try:
+        asyncio.run(server.serve(host, port))
+    except KeyboardInterrupt:
+        pass
+    except OSError as e:
+        if getattr(e, "errno", None) in (98, 10048) or getattr(e, "winerror", None) == 10048:
+            log.error("ポート %d は既に使われています。サーバーを二重に起動していないか確認するか, "
+                      "config.json の port を変更してください。", port)
+        else:
+            log.error("サーバーを起動できません: %s", e)
+        return 1
+    return 0
 
 
 if __name__ == "__main__":
-    main()
+    try:
+        sys.exit(main())
+    except SystemExit:
+        raise
+    except BaseException:
+        traceback.print_exc()
+        sys.exit(1)

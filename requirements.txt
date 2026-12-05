@@ -1,5 +1,8 @@
-aiohttp>=3.9
-# 任意: 起動時にターミナルへ QR コードを表示
-qrcode>=7.4
-# 任意: 仮想 Xbox コントローラー (backend: "gamepad") を使う場合のみ. Windows 専用
+# 本体は Python 標準ライブラリだけで動くため, インストールは不要です.
+# 以下は任意です.
+
+# 起動時にターミナルへ QR コードを表示
+# qrcode>=7.4
+
+# 仮想 Xbox コントローラー (config.json の backend: "gamepad") を使う場合のみ. Windows 専用
 # vgamepad>=0.1.0

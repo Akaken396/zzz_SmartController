@@ -1,16 +1,44 @@
 @echo off
-rem ZZZ Smart Controller èµ·å‹•ã‚¹ã‚¯ãƒªãƒ—ãƒˆ (Windows)
-rem ã‚²ãƒ¼ãƒ ãŒç®¡ç†è€…æ¨©é™ã§å‹•ã„ã¦ã„ã‚‹å ´åˆã¯, ã“ã®ãƒ•ã‚¡ã‚¤ãƒ«ã‚’å³ã‚¯ãƒªãƒƒã‚¯ â†’ã€Œç®¡ç†è€…ã¨ã—ã¦å®Ÿè¡Œã€ã—ã¦ãã ã•ã„.
-chcp 65001 > nul
+setlocal
+rem ZZZ Smart Controller ‹N“®ƒXƒNƒŠƒvƒg (Windows)
+rem ƒQ[ƒ€‚ªŠÇ—ŽÒŒ ŒÀ‚Å“®‚¢‚Ä‚¢‚é‚½‚ß, ‚±‚Ìƒtƒ@ƒCƒ‹‚Í‰EƒNƒŠƒbƒN ¨uŠÇ—ŽÒ‚Æ‚µ‚ÄŽÀsv‚µ‚Ä‚­‚¾‚³‚¢.
 cd /d "%~dp0"
-if not exist .venv (
-  echo åˆå›žã‚»ãƒƒãƒˆã‚¢ãƒƒãƒ—ä¸­...
-  py -3 -m venv .venv || python -m venv .venv
-  call .venv\Scripts\activate.bat
-  python -m pip install --upgrade pip
-  python -m pip install -r requirements.txt
-) else (
-  call .venv\Scripts\activate.bat
+set PYTHONUTF8=1
+set PYTHONIOENCODING=utf-8
+
+rem ---- Python ‚ð’T‚· ----------------------------------------------
+set "PY="
+py -3 -c "import sys" >nul 2>nul && set "PY=py -3"
+if not defined PY python -c "import sys" >nul 2>nul && set "PY=python"
+if not defined PY python3 -c "import sys" >nul 2>nul && set "PY=python3"
+if not defined PY (
+  echo.
+  echo [ƒGƒ‰[] Python ‚ªŒ©‚Â‚©‚è‚Ü‚¹‚ñB
+  echo   https://www.python.org/downloads/ ‚©‚ç Python ‚ðƒCƒ“ƒXƒg[ƒ‹‚µ‚Ä‚­‚¾‚³‚¢B
+  echo   ƒCƒ“ƒXƒg[ƒ‹‰æ–Ê‚ÌÅ‰‚ÅuAdd python.exe to PATHv‚É•K‚¸ƒ`ƒFƒbƒN‚ð“ü‚ê‚Ä‚­‚¾‚³‚¢B
+  echo   ƒCƒ“ƒXƒg[ƒ‹Œã, ‚±‚Ìƒtƒ@ƒCƒ‹‚ð‚à‚¤ˆê“xŽÀs‚µ‚Ä‚­‚¾‚³‚¢B
+  echo.
+  pause
+  exit /b 1
 )
-python server\zzz_controller.py %*
+
+rem ---- ŠÇ—ŽÒŒ ŒÀ‚ÌŠm”F ---------------------------------------------
+net session >nul 2>nul
+if errorlevel 1 (
+  echo [’ˆÓ] ŠÇ—ŽÒ‚Æ‚µ‚ÄŽÀs‚³‚ê‚Ä‚¢‚Ü‚¹‚ñB
+  echo   ƒQ[ƒ€‚É“ü—Í‚ª“Í‚©‚È‚¢ê‡‚Í, start.bat ‚ð‰EƒNƒŠƒbƒN ¨uŠÇ—ŽÒ‚Æ‚µ‚ÄŽÀsv‚µ‚Ä‚­‚¾‚³‚¢B
+  echo.
+)
+
+echo Žg—p‚·‚é Python:
+%PY% --version
+echo.
+
+%PY% server\zzz_controller.py %*
+if errorlevel 1 (
+  echo.
+  echo [ƒGƒ‰[] ƒT[ƒo[‚ªˆÙíI—¹‚µ‚Ü‚µ‚½Bã‚É•\Ž¦‚³‚ê‚½ƒƒbƒZ[ƒW‚ðŠm”F‚µ‚Ä‚­‚¾‚³‚¢B
+  echo   ‰ðŒˆ‚µ‚È‚¢ê‡‚Í, ‚±‚ÌƒEƒBƒ“ƒhƒE‚Ì“à—e‚ð‚»‚Ì‚Ü‚Ü“`‚¦‚Ä‚­‚¾‚³‚¢B
+)
+echo.
 pause

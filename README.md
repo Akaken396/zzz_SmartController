@@ -29,20 +29,18 @@ PC でサーバーを起動し、同じ Wi-Fi に接続したスマートフォ�
 
 ## セットアップ (Windows)
 
-1. [Python 3.10 以上](https://www.python.org/downloads/) をインストール (「Add python.exe to PATH」にチェック)
-2. このリポジトリをダウンロードして展開
+1. [Python 3.8 以上](https://www.python.org/downloads/) をインストール
+   - インストール画面の最初で **「Add python.exe to PATH」にチェック**
+2. このリポジトリをダウンロードして展開 (追加のライブラリのインストールは不要です)
 3. `start.bat` を **右クリック →「管理者として実行」**
-   - 初回は自動で仮想環境を作り依存パッケージを入れます
-   - ZZZ は管理者権限で動いているため、サーバーも管理者で実行しないと入力が届きません
-4. 表示された URL (`http://192.168.x.x:8765/?token=...`) をスマホで開く (QR コードも表示されます)
+   - ZZZ は管理者権限で動いているため, サーバーも管理者で実行しないと入力が届きません
+4. 表示された URL (`http://192.168.x.x:8765/?token=...`) をスマホで開く
    - 初回は Windows ファイアウォールの許可ダイアログで「プライベートネットワーク」を許可
 5. ZZZ のウィンドウをクリックしてアクティブにして遊ぶ
 
-手動で起動する場合:
+`start.bat` が「続行するには何かキーを押してください」で止まる場合は, その上に `[エラー]` から始まる理由が表示されています。
 
-```bash
-pip install -r requirements.txt
-```
+コマンドで起動する場合:
 
 ```bash
 python server/zzz_controller.py
@@ -109,12 +107,13 @@ pip install vgamepad
   ログに `SendInput failed` が出ていれば権限不足です
 - **カメラが速すぎる / 遅すぎる**: ⚙ のカメラ感度、または `camera.mouse_sensitivity` を調整
 - **キーが押しっぱなしになった**: 通信が 1.5 秒途絶えるか、スマホの画面を閉じると自動で全て離します
+- **ポート 8765 は既に使われています**: サーバーのウィンドウが既に開いていないか確認するか, `config.json` の `port` を変更
 - **動作確認だけしたい**: `python server/zzz_controller.py --backend dummy -v` で受信した操作がログに表示されます
 
 ## 構成
 
 ```
-server/zzz_controller.py  サーバー本体 (HTTP + WebSocket)
+server/zzz_controller.py  サーバー本体 (HTTP + WebSocket, 標準ライブラリのみ)
 server/backends.py        入力バックエンド (SendInput / vgamepad / dummy)
 web/                      スマホ用コントローラー画面 (HTML/CSS/JS)
 config.json               設定

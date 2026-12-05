@@ -43,7 +43,7 @@
   <div id="editor" class="hidden">
     <div class="ed-head">
       <b>レイアウト編集</b>
-      <span class="ed-hint">ボタンをドラッグで移動 / タップで選択</span>
+      <span class="ed-hint">ボタン・スティックをドラッグで移動 / タップで選択</span>
     </div>
     <div class="ed-section" id="ed-selected">
       <div class="ed-title">選択中: <span id="ed-name">なし</span></div>
@@ -53,9 +53,11 @@
     <div class="ed-section">
       <label>ボタン不透明度 <input type="range" id="ed-opacity" min="0.15" max="1" step="0.05"></label>
       <label>カメラ感度 <input type="range" id="ed-camsens" min="0.2" max="4" step="0.1"></label>
-      <label>スティック半径 <input type="range" id="ed-stickr" min="8" max="22" step="0.5"></label>
+      <label>スティック半径 <input type="range" id="ed-stickr" min="6" max="22" step="0.5"></label>
       <label class="chk"><input type="checkbox" id="ed-floating"> スティックをタッチ位置に出す</label>
       <label class="chk"><input type="checkbox" id="ed-haptics"> 振動フィードバック</label>
+      <label class="chk"><input type="checkbox" id="ed-labels"> ボタンに文字を表示</label>
+      <label class="chk"><input type="checkbox" id="ed-switch-instant"> 交代ボタンを押した瞬間に「次へ」(左右フリック無効)</label>
     </div>
     <div class="ed-actions">
       <button id="ed-reset" class="ghost">初期配置に戻す</button>

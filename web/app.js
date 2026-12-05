@@ -3,27 +3,51 @@
   "use strict";
 
   // ------------------------------------------------------------------ 定義
-  // x, y: 画面に対するボタン中心の位置 (%), s: 直径 (vmin)
+  // 位置は「画面の端からの距離」を vmin (画面の短辺の 1/100) で持つ。
+  //   ax: "l" | "r" … 左端 / 右端からの距離 x
+  //   ay: "t" | "b" … 上端 / 下端からの距離 y
+  // こうすると 16:9 でも 21:9 でもボタン同士の位置関係 (形) が崩れない。
+  // 初期配置はスマホ版の画面 (約 19.5:9) を元にしている。
+  const I = {
+    attack:   '<path d="M5 19 19 5M9 21 21 9M3 15 15 3"/>',
+    dodge:    '<path d="M5 13l7-6 7 6M5 19l7-6 7 6"/>',
+    special:  '<path d="M12 2l2.6 7.4L22 12l-7.4 2.6L12 22l-2.6-7.4L2 12l7.4-2.6z"/>',
+    ultimate: '<circle cx="12" cy="12" r="9"/><path d="M12 6l1.8 4.2L18 12l-4.2 1.8L12 18l-1.8-4.2L6 12l4.2-1.8z"/>',
+    swap:     '<path d="M4 9h13l-3-3M20 15H7l3 3"/>',
+    lock:     '<circle cx="12" cy="12" r="7"/><circle cx="12" cy="12" r="1.5"/><path d="M12 2v4M12 18v4M2 12h4M18 12h4"/>',
+    menu:     '<path d="M4 6h16M4 12h16M4 18h16"/>',
+    map:      '<path d="M12 21s-6-6.2-6-11a6 6 0 0 1 12 0c0 4.8-6 11-6 11z"/><circle cx="12" cy="10" r="2"/>',
+    next:     '<path d="M5 12h12M13 7l5 5-5 5"/>',
+    prev:     '<path d="M19 12H7M11 7l-5 5 5 5"/>',
+  };
+  const svg = (k) => `<svg viewBox="0 0 24 24">${I[k]}</svg>`;
   const BUTTONS = [
-    { id: "attack",      ic: "⚔",  lb: "通常攻撃",  x: 87, y: 72, s: 25, cls: "big" },
-    { id: "dodge",       ic: "»",  lb: "回避",      x: 70, y: 84, s: 15 },
-    { id: "special",     ic: "✦",  lb: "特殊", x: 73, y: 57, s: 15 },
-    { id: "ultimate",    ic: "✸",  lb: "終結", x: 86, y: 40, s: 15, cls: "ult" },
-    { id: "switch_next", ic: "⇥",  lb: "次へ交代",  x: 95, y: 19, s: 11 },
-    { id: "switch_prev", ic: "⇤",  lb: "前へ交代",  x: 85, y: 19, s: 11 },
-    { id: "lock_on",     ic: "◎",  lb: "ロック",    x: 60, y: 88, s: 10 },
-    { id: "interact",    ic: "F",  lb: "調べる",    x: 60, y: 45, s: 11 },
-    { id: "menu",        ic: "≡",  lb: "メニュー",  x: 5,  y: 10, s: 9, cls: "small" },
-    { id: "map",         ic: "⌖",  lb: "マップ",    x: 14, y: 10, s: 9, cls: "small" },
-    { id: "walk",        ic: "🚶", lb: "歩く",      x: 23, y: 10, s: 9, cls: "small", hidden: true },
-    { id: "extra1",      ic: "1",  lb: "追加1",     x: 32, y: 10, s: 9, cls: "small", hidden: true },
-    { id: "extra2",      ic: "2",  lb: "追加2",     x: 41, y: 10, s: 9, cls: "small", hidden: true },
+    { id: "attack",   ic: svg("attack"),   lb: "通常攻撃", ax: "r", x: 42.0, ay: "b", y: 24.6, s: 16.5, cls: "big" },
+    { id: "switch",   ic: svg("swap"),     lb: "交代",     ax: "r", x: 25.6, ay: "b", y: 34.3, s: 13.2, cls: "swap", flick: true },
+    { id: "dodge",    ic: svg("dodge"),    lb: "回避",     ax: "r", x: 25.6, ay: "b", y: 15.4, s: 13.2 },
+    { id: "special",  ic: svg("special"),  lb: "特殊",     ax: "r", x: 58.1, ay: "b", y: 15.4, s: 13.2, cls: "special" },
+    { id: "ultimate", ic: svg("ultimate"), lb: "終結",     ax: "r", x: 25.6, ay: "b", y: 53.2, s: 13.2, cls: "ult" },
+    { id: "lock_on",  ic: svg("lock"),     lb: "ロック",   ax: "r", x: 63.0, ay: "b", y: 38.0, s: 9 },
+    { id: "interact", ic: "F",             lb: "調べる",   ax: "r", x: 52.0, ay: "b", y: 56.0, s: 10 },
+    { id: "menu",     ic: svg("menu"),     lb: "メニュー", ax: "r", x: 7,    ay: "t", y: 7,    s: 8, cls: "small" },
+    { id: "map",      ic: svg("map"),      lb: "マップ",   ax: "r", x: 17,   ay: "t", y: 7,    s: 8, cls: "small" },
+    { id: "switch_prev", ic: svg("prev"),  lb: "前へ交代", ax: "r", x: 39,   ay: "b", y: 44,   s: 9, hidden: true },
+    { id: "switch_next", ic: svg("next"),  lb: "次へ交代", ax: "r", x: 12,   ay: "b", y: 44,   s: 9, hidden: true },
+    { id: "walk",     ic: "W",             lb: "歩く",     ax: "r", x: 27,   ay: "t", y: 7,    s: 8, cls: "small", hidden: true },
+    { id: "extra1",   ic: "1",             lb: "追加1",    ax: "r", x: 37,   ay: "t", y: 7,    s: 8, cls: "small", hidden: true },
+    { id: "extra2",   ic: "2",             lb: "追加2",    ax: "r", x: 47,   ay: "t", y: 7,    s: 8, cls: "small", hidden: true },
   ];
   const DEFAULT_SETTINGS = {
-    opacity: 0.85, camSens: 1.0, stickR: 13, floating: true, haptics: true,
-    stickX: 17, stickY: 68, layout: {},
+    opacity: 0.9, camSens: 1.0, stickR: 9.5, floating: false, haptics: true,
+    labels: false, switchInstant: false,
+    stick: { ax: "l", x: 42.2, ay: "b", y: 27.7 },
+    layout: {},
   };
-  const STORAGE_KEY = "zzz-smart-controller-v1";
+  const STORAGE_KEY = "zzz-smart-controller-v2";
+  // 交代ボタン: この距離 (vmin) 以上横にはじいたら前/次を判定
+  const FLICK_VMIN = 3.5;
+  // 交代ボタン: 動かさずにこの時間押し続けたら「次へ」で確定 (ms)
+  const FLICK_HOLD_MS = 140;
 
   const $ = (q) => document.querySelector(q);
   const params = new URLSearchParams(location.search);
@@ -124,9 +148,29 @@
     if (settings.haptics && navigator.vibrate) navigator.vibrate(ms);
   }
 
+  // ------------------------------------------------------------------ 座標変換
+  const vm = () => Math.min(innerWidth, innerHeight) / 100;
+  function toPx(l) {
+    const v = vm();
+    return {
+      x: l.ax === "l" ? l.x * v : innerWidth - l.x * v,
+      y: l.ay === "t" ? l.y * v : innerHeight - l.y * v,
+    };
+  }
+  function fromPx(px, py) {
+    const v = vm();
+    const ax = px < innerWidth / 2 ? "l" : "r";
+    const ay = py < innerHeight / 2 ? "t" : "b";
+    return {
+      ax, x: (ax === "l" ? px : innerWidth - px) / v,
+      ay, y: (ay === "t" ? py : innerHeight - py) / v,
+    };
+  }
+
   // ------------------------------------------------------------------ ボタン
   const btnEls = new Map();
-  const buttonPointers = new Map(); // pointerId -> action id
+  // pointerId -> { id: ボタン, action: 送信中のアクション (交代ボタンの判定前は null), sx, sy, timer }
+  const presses = new Map();
 
   function buildButtons() {
     const root = $("#buttons");
@@ -136,14 +180,15 @@
       const el = document.createElement("div");
       el.className = "btn " + (def.cls || "");
       el.dataset.id = def.id;
-      el.innerHTML = `<span class="ic">${def.ic}</span><span class="lb">${def.lb}</span>`;
+      el.innerHTML = `<span class="ic">${def.ic}</span><span class="lb">${def.lb}</span>` +
+        (def.flick ? '<span class="fl fl-l">‹</span><span class="fl fl-r">›</span>' : "");
       root.appendChild(el);
       btnEls.set(def.id, el);
-      el.addEventListener("pointerdown", (e) => onButtonDown(e, def.id));
-      el.addEventListener("pointermove", (e) => onButtonMove(e, def.id));
-      el.addEventListener("pointerup", (e) => onButtonUp(e, def.id));
-      el.addEventListener("pointercancel", (e) => onButtonUp(e, def.id));
-      el.addEventListener("lostpointercapture", (e) => onButtonUp(e, def.id));
+      el.addEventListener("pointerdown", (e) => onButtonDown(e, def));
+      el.addEventListener("pointermove", (e) => onButtonMove(e, def));
+      el.addEventListener("pointerup", (e) => onButtonUp(e, def));
+      el.addEventListener("pointercancel", (e) => onButtonUp(e, def));
+      el.addEventListener("lostpointercapture", (e) => onButtonUp(e, def));
     }
     applyLayout();
   }
@@ -152,16 +197,17 @@
     const def = BUTTONS.find((b) => b.id === id);
     const o = settings.layout[id] || {};
     return {
-      x: o.x ?? def.x, y: o.y ?? def.y, s: o.s ?? def.s,
-      hidden: o.hidden ?? !!def.hidden,
+      ax: o.ax ?? def.ax, x: o.x ?? def.x, ay: o.ay ?? def.ay, y: o.y ?? def.y,
+      s: o.s ?? def.s, hidden: o.hidden ?? !!def.hidden,
     };
   }
 
   function applyLayout() {
     for (const [id, el] of btnEls) {
       const l = layoutOf(id);
-      el.style.left = l.x + "%";
-      el.style.top = l.y + "%";
+      const p = toPx(l);
+      el.style.left = p.x + "px";
+      el.style.top = p.y + "px";
       el.style.width = el.style.height = l.s + "vmin";
       el.style.fontSize = l.s + "vmin";
       el.classList.toggle("hidden-btn", l.hidden);
@@ -169,57 +215,103 @@
     const root = document.documentElement.style;
     root.setProperty("--btn-opacity", settings.opacity);
     root.setProperty("--stick-r", settings.stickR + "vmin");
+    document.body.classList.toggle("no-labels", !settings.labels);
     resetStick();
+  }
+
+  const isHeld = (action) => [...presses.values()].some((p) => p.action === action);
+
+  function startAction(p, action) {
+    clearTimeout(p.timer);
+    p.timer = null;
+    if (!isHeld(action)) sendNow({ t: "d", a: action });
+    p.action = action;
+    haptic(action === "ultimate" ? 25 : 12);
+  }
+
+  function setFlickHint(id, dir) {
+    const el = btnEls.get(id);
+    el.classList.toggle("flick-l", dir === "l");
+    el.classList.toggle("flick-r", dir === "r");
   }
 
   let editDrag = null;
 
-  function onButtonDown(e, id) {
+  function onButtonDown(e, def) {
     e.preventDefault();
     e.stopPropagation();
-    const el = btnEls.get(id);
+    const el = btnEls.get(def.id);
     el.setPointerCapture(e.pointerId);
     if (editing) {
-      selectButton(id);
-      const l = layoutOf(id);
-      editDrag = { id, pid: e.pointerId, sx: e.clientX, sy: e.clientY, ox: l.x, oy: l.y };
+      selectButton(def.id);
+      const c = toPx(layoutOf(def.id));
+      editDrag = { id: def.id, pid: e.pointerId, sx: e.clientX, sy: e.clientY, cx: c.x, cy: c.y };
       return;
     }
-    buttonPointers.set(e.pointerId, id);
+    const p = { id: def.id, action: null, sx: e.clientX, sy: e.clientY, timer: null };
+    presses.set(e.pointerId, p);
     el.classList.add("pressed");
-    sendNow({ t: "d", a: id });
-    haptic(id === "ultimate" ? 25 : 12);
+    if (def.flick && !settings.switchInstant) {
+      // 左右にはじくのを少しだけ待つ。動かさなければ「次へ」で確定
+      p.timer = setTimeout(() => { if (p.action === null) startAction(p, "switch_next"); }, FLICK_HOLD_MS);
+    } else {
+      startAction(p, def.flick ? "switch_next" : def.id);
+    }
   }
 
-  function onButtonMove(e, id) {
-    if (!editing || !editDrag || editDrag.pid !== e.pointerId) return;
-    const dx = ((e.clientX - editDrag.sx) / innerWidth) * 100;
-    const dy = ((e.clientY - editDrag.sy) / innerHeight) * 100;
-    const o = (settings.layout[id] ||= {});
-    o.x = clamp(editDrag.ox + dx, 0, 100);
-    o.y = clamp(editDrag.oy + dy, 0, 100);
-    applyLayout();
+  function onButtonMove(e, def) {
+    if (editing) {
+      if (!editDrag || editDrag.pid !== e.pointerId) return;
+      const x = clamp(editDrag.cx + e.clientX - editDrag.sx, 0, innerWidth);
+      const y = clamp(editDrag.cy + e.clientY - editDrag.sy, 0, innerHeight);
+      settings.layout[def.id] = { ...(settings.layout[def.id] || {}), ...fromPx(x, y) };
+      applyLayout();
+      return;
+    }
+    const p = presses.get(e.pointerId);
+    if (!p || !def.flick || p.action !== null) return;
+    const dx = e.clientX - p.sx;
+    const dy = e.clientY - p.sy;
+    if (Math.abs(dx) >= FLICK_VMIN * vm() && Math.abs(dx) > Math.abs(dy)) {
+      setFlickHint(def.id, dx < 0 ? "l" : "r");
+      startAction(p, dx < 0 ? "switch_prev" : "switch_next");
+    }
   }
 
-  function onButtonUp(e, id) {
+  function onButtonUp(e, def) {
     if (editing) {
       if (editDrag && editDrag.pid === e.pointerId) { editDrag = null; saveSettings(); }
       return;
     }
-    if (buttonPointers.get(e.pointerId) !== id) return;
-    buttonPointers.delete(e.pointerId);
-    // 同じボタンを別の指で押し続けている場合は離さない
-    if ([...buttonPointers.values()].includes(id)) return;
-    btnEls.get(id).classList.remove("pressed");
-    sendNow({ t: "u", a: id });
+    const p = presses.get(e.pointerId);
+    if (!p || p.id !== def.id) return;
+    presses.delete(e.pointerId);
+    clearTimeout(p.timer);
+    if (![...presses.values()].some((q) => q.id === def.id)) {
+      btnEls.get(def.id).classList.remove("pressed");
+      if (def.flick) setFlickHint(def.id, null);
+    }
+    if (p.action === null) {
+      // すばやいタップ: 「次へ」を短く押して離す (0ms だとゲームが取りこぼすことがある)
+      const a = "switch_next";
+      if (isHeld(a)) return;
+      sendNow({ t: "d", a });
+      haptic(12);
+      setTimeout(() => { if (!isHeld(a)) sendNow({ t: "u", a }); }, 60);
+      return;
+    }
+    if (!isHeld(p.action)) sendNow({ t: "u", a: p.action });
   }
 
   function releaseAllButtons() {
-    for (const id of new Set(buttonPointers.values())) {
-      btnEls.get(id)?.classList.remove("pressed");
-      sendNow({ t: "u", a: id });
+    const actions = new Set();
+    for (const p of presses.values()) {
+      clearTimeout(p.timer);
+      if (p.action) actions.add(p.action);
     }
-    buttonPointers.clear();
+    presses.clear();
+    for (const a of actions) sendNow({ t: "u", a });
+    for (const el of btnEls.values()) el.classList.remove("pressed", "flick-l", "flick-r");
   }
 
   // ------------------------------------------------------------------ スティック
@@ -228,9 +320,7 @@
   let stickPointer = null;
   let stickCenter = { x: 0, y: 0 };
 
-  function stickHome() {
-    return { x: (settings.stickX / 100) * innerWidth, y: (settings.stickY / 100) * innerHeight };
-  }
+  const stickHome = () => toPx(settings.stick);
 
   function placeStick(x, y) {
     stickCenter = { x, y };
@@ -246,18 +336,20 @@
     stick.classList.remove("sprint");
   }
 
+  function editStick(e) {
+    const x = clamp(e.clientX, 0, innerWidth * 0.45);
+    const y = clamp(e.clientY, innerHeight * 0.15, innerHeight);
+    settings.stick = fromPx(x, y);
+    resetStick();
+  }
+
   const moveZone = $("#move-zone");
   moveZone.addEventListener("pointerdown", (e) => {
     e.preventDefault();
     if (stickPointer !== null) return;
     moveZone.setPointerCapture(e.pointerId);
     stickPointer = e.pointerId;
-    if (editing) {
-      settings.stickX = (e.clientX / innerWidth) * 100;
-      settings.stickY = (e.clientY / innerHeight) * 100;
-      resetStick();
-      return;
-    }
+    if (editing) { editStick(e); return; }
     const r = stickRadiusPx();
     const home = stickHome();
     // 固定モードでもスティックから遠い位置を触ったらそこへ移動
@@ -271,12 +363,7 @@
   });
   moveZone.addEventListener("pointermove", (e) => {
     if (e.pointerId !== stickPointer) return;
-    if (editing) {
-      settings.stickX = clamp((e.clientX / innerWidth) * 100, 5, 45);
-      settings.stickY = clamp((e.clientY / innerHeight) * 100, 10, 95);
-      resetStick();
-      return;
-    }
+    if (editing) { editStick(e); return; }
     updateStick(e.clientX, e.clientY);
   });
   const endStick = (e) => {
@@ -360,7 +447,7 @@
   document.addEventListener("visibilitychange", () => { if (document.hidden) releaseEverything(); });
   window.addEventListener("blur", releaseEverything);
   window.addEventListener("pagehide", releaseEverything);
-  window.addEventListener("resize", () => resetStick());
+  window.addEventListener("resize", () => applyLayout());
   document.addEventListener("contextmenu", (e) => e.preventDefault());
   document.addEventListener("gesturestart", (e) => e.preventDefault()); // iOS のピンチズーム防止
   document.addEventListener("dblclick", (e) => e.preventDefault());
@@ -403,6 +490,8 @@
       $("#ed-stickr").value = settings.stickR;
       $("#ed-floating").checked = settings.floating;
       $("#ed-haptics").checked = settings.haptics;
+      $("#ed-labels").checked = settings.labels;
+      $("#ed-switch-instant").checked = settings.switchInstant;
       selectButton(null);
     } else {
       for (const el of btnEls.values()) el.classList.remove("selected");
@@ -422,7 +511,7 @@
     $("#ed-size").value = l.s;
     $("#ed-visible").checked = !l.hidden;
     // 編集パネルが選択中のボタンに重ならないよう左右を入れ替える
-    editor.classList.toggle("right", l.x < 50);
+    editor.classList.toggle("right", l.ax === "l");
   }
 
   $("#btn-edit").addEventListener("click", () => setEditing(!editing));
@@ -442,6 +531,8 @@
   $("#ed-stickr").addEventListener("input", (e) => { settings.stickR = +e.target.value; applyLayout(); });
   $("#ed-floating").addEventListener("change", (e) => { settings.floating = e.target.checked; });
   $("#ed-haptics").addEventListener("change", (e) => { settings.haptics = e.target.checked; });
+  $("#ed-labels").addEventListener("change", (e) => { settings.labels = e.target.checked; applyLayout(); });
+  $("#ed-switch-instant").addEventListener("change", (e) => { settings.switchInstant = e.target.checked; });
   $("#ed-reset").addEventListener("click", () => {
     if (!confirm("ボタン配置と設定を初期状態に戻しますか？")) return;
     settings = structuredClone(DEFAULT_SETTINGS);
@@ -453,7 +544,8 @@
   function loadSettings() {
     try {
       const s = JSON.parse(localStorage.getItem(STORAGE_KEY) || "{}");
-      return { ...structuredClone(DEFAULT_SETTINGS), ...s, layout: s.layout || {} };
+      return { ...structuredClone(DEFAULT_SETTINGS), ...s, layout: s.layout || {},
+        stick: s.stick || structuredClone(DEFAULT_SETTINGS.stick) };
     } catch (_) {
       return structuredClone(DEFAULT_SETTINGS);
     }

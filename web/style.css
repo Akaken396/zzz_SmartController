@@ -42,13 +42,15 @@ html, body {
 .stick-ring {
   position: absolute; left: calc(var(--stick-r) * -1); top: calc(var(--stick-r) * -1);
   width: calc(var(--stick-r) * 2); height: calc(var(--stick-r) * 2); border-radius: 50%;
-  border: .5vmin solid rgba(255,255,255,.45);
-  background: radial-gradient(circle, rgba(255,255,255,.06), rgba(255,255,255,.12));
+  border: .6vmin solid rgba(20,22,26,.85);
+  background: radial-gradient(circle, rgba(0,0,0,.15), rgba(0,0,0,.35));
+  box-shadow: 0 0 0 .3vmin rgba(255,255,255,.25);
 }
 .stick-knob {
-  position: absolute; left: calc(var(--stick-r) * -.45); top: calc(var(--stick-r) * -.45);
-  width: calc(var(--stick-r) * .9); height: calc(var(--stick-r) * .9); border-radius: 50%;
-  background: rgba(255,255,255,.75); box-shadow: 0 0 2vmin rgba(0,0,0,.5);
+  position: absolute; left: calc(var(--stick-r) * -.66); top: calc(var(--stick-r) * -.66);
+  width: calc(var(--stick-r) * 1.32); height: calc(var(--stick-r) * 1.32); border-radius: 50%;
+  background: radial-gradient(circle at 50% 40%, #3a3d42, #16181b 70%);
+  border: .5vmin solid rgba(255,255,255,.55); box-shadow: 0 0 2vmin rgba(0,0,0,.5);
   will-change: transform;
 }
 .stick.sprint .stick-ring { border-color: var(--accent); }
@@ -66,17 +68,40 @@ html, body {
   transition: transform .06s, background .06s;
   touch-action: none;
 }
-.btn .ic { font-size: .42em; }
-.btn .lb { white-space: nowrap; font-size: .2em; margin-top: .25em; letter-spacing: .05em; }
-.btn.pressed { transform: translate(-50%, -50%) scale(.9); background: rgba(214,255,58,.35); border-color: var(--accent); }
-.btn.big { border-width: .7vmin; border-color: var(--accent); }
-.btn.big .ic { font-size: .38em; }
-.btn.ult { border-color: var(--accent-2); }
-.btn.ult.pressed { background: rgba(255,138,61,.4); }
+.btn .ic { font-size: .42em; display: flex; }
+.btn svg { width: 1em; height: 1em; fill: none; stroke: currentColor; stroke-width: 2.2;
+  stroke-linecap: round; stroke-linejoin: round; }
+.btn .lb { white-space: nowrap; font-size: .17em; margin-top: .2em; letter-spacing: .05em; }
+body.no-labels .btn .lb { display: none; }
+body.no-labels .btn .ic { font-size: .5em; }
+.btn.pressed { transform: translate(-50%, -50%) scale(.9); background: rgba(255,255,255,.28); }
+
+/* 通常攻撃: 太い白リング */
+.btn.big { background: rgba(18,19,22,.7); border: .9vmin solid rgba(235,235,235,.9);
+  box-shadow: 0 0 0 .5vmin rgba(0,0,0,.6), inset 0 0 0 .5vmin rgba(0,0,0,.5); }
+/* 特殊スキル: 紫〜青のリング */
+.btn.special { border: none; background:
+  radial-gradient(circle, rgba(18,19,22,.85) 58%, transparent 60%),
+  conic-gradient(#ff4f8b, #b24bff, #4f7bff, #b24bff, #ff4f8b); }
+.btn.special.pressed { filter: brightness(1.4); }
+/* 交代 (パリィ): 黄色 */
+.btn.swap { background: radial-gradient(circle, #f6d50a 55%, #1b1b1b 57%, #1b1b1b 64%, #f6d50a 66%);
+  border: none; color: #1b1b1b; }
+.btn.swap.pressed { filter: brightness(1.2); }
+/* 終結スキル: 暗いリング */
+.btn.ult { background: rgba(40,42,46,.75); border-color: rgba(120,124,130,.9); }
+.btn.ult.pressed { background: rgba(255,138,61,.45); border-color: var(--accent-2); }
 .btn.small { border-radius: 2vmin; }
-.btn.small .ic { font-size: .38em; }
-.btn.small .lb { font-size: .22em; }
+.btn.small .ic { font-size: .5em; }
 .btn.hidden-btn { display: none; }
+
+/* 交代ボタンの左右フリック表示 */
+.btn .fl { position: absolute; top: 50%; transform: translateY(-50%); font-size: .45em;
+  color: #fff; opacity: 0; transition: opacity .08s; text-shadow: 0 0 1vmin #000; pointer-events: none; }
+.btn .fl-l { right: 108%; }
+.btn .fl-r { left: 108%; }
+.btn.pressed .fl { opacity: .35; }
+.btn.flick-l .fl-l, .btn.flick-r .fl-r { opacity: 1; color: #f6d50a; }
 
 /* -------------------------------------------------------------- top bar */
 #topbar {
@@ -117,7 +142,7 @@ html, body {
 body.editing .btn { outline: .4vmin dashed rgba(255,255,255,.5); outline-offset: .6vmin; }
 body.editing .btn.hidden-btn { display: flex; opacity: .25; }
 body.editing .btn.selected { outline-color: var(--accent); outline-style: solid; }
-body.editing .btn.pressed { transform: translate(-50%, -50%); }
+body.editing .btn.pressed { transform: translate(-50%, -50%); filter: none; }
 body.editing .stick { opacity: .9; }
 
 #editor {

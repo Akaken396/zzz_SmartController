@@ -39,7 +39,7 @@
   ];
   const DEFAULT_SETTINGS = {
     opacity: 0.9, camSens: 1.0, stickR: 9.5, floating: false, haptics: true,
-    labels: false, switchInstant: false,
+    labels: false, switchInstant: false, doubleTapCancel: true,
     stick: { ax: "l", x: 42.2, ay: "b", y: 27.7 },
     layout: {},
   };
@@ -414,7 +414,7 @@
     e.preventDefault();
     if (editing) return;
     camZone.setPointerCapture(e.pointerId);
-    camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY });
+    camPointers.set(e.pointerId, { x: e.clientX, y: e.clientY, sx: e.clientX, sy: e.clientY, t0: performance.now() });
   });
   camZone.addEventListener("pointermove", (e) => {
     const p = camPointers.get(e.pointerId);
@@ -429,7 +429,24 @@
     camAcc.x += dx * settings.camSens;
     camAcc.y += dy * settings.camSens;
   });
-  const endCam = (e) => camPointers.delete(e.pointerId);
+  // ダブルタップ = 連携スキルのキャンセル (スマホ版と同じ操作)
+  let lastTap = null; // { t, x, y }
+  const endCam = (e) => {
+    const p = camPointers.get(e.pointerId);
+    camPointers.delete(e.pointerId);
+    if (!p || e.type !== "pointerup" || !settings.doubleTapCancel) return;
+    const now = performance.now();
+    const isTap = now - p.t0 < 250 && Math.hypot(e.clientX - p.sx, e.clientY - p.sy) < 2.5 * vm();
+    if (!isTap) { lastTap = null; return; }
+    if (lastTap && now - lastTap.t < 350 && Math.hypot(e.clientX - lastTap.x, e.clientY - lastTap.y) < 10 * vm()) {
+      lastTap = null;
+      sendNow({ t: "d", a: "chain_cancel" });
+      setTimeout(() => sendNow({ t: "u", a: "chain_cancel" }), 60);
+      haptic(20);
+      return;
+    }
+    lastTap = { t: now, x: e.clientX, y: e.clientY };
+  };
   camZone.addEventListener("pointerup", endCam);
   camZone.addEventListener("pointercancel", endCam);
   camZone.addEventListener("lostpointercapture", endCam);
@@ -492,6 +509,7 @@
       $("#ed-haptics").checked = settings.haptics;
       $("#ed-labels").checked = settings.labels;
       $("#ed-switch-instant").checked = settings.switchInstant;
+      $("#ed-dbltap").checked = settings.doubleTapCancel;
       selectButton(null);
     } else {
       for (const el of btnEls.values()) el.classList.remove("selected");
@@ -533,6 +551,7 @@
   $("#ed-haptics").addEventListener("change", (e) => { settings.haptics = e.target.checked; });
   $("#ed-labels").addEventListener("change", (e) => { settings.labels = e.target.checked; applyLayout(); });
   $("#ed-switch-instant").addEventListener("change", (e) => { settings.switchInstant = e.target.checked; });
+  $("#ed-dbltap").addEventListener("change", (e) => { settings.doubleTapCancel = e.target.checked; });
   $("#ed-reset").addEventListener("click", () => {
     if (!confirm("ボタン配置と設定を初期状態に戻しますか？")) return;
     settings = structuredClone(DEFAULT_SETTINGS);

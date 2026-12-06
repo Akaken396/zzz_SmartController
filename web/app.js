@@ -46,9 +46,13 @@
   };
   const STORAGE_KEY = "zzz-smart-controller-v2";
   // 交代ボタン: この距離 (vmin) 以上横にはじいたら前/次を判定
-  const FLICK_VMIN = 3.5;
+  const FLICK_VMIN = 2.5;
+  // 指を離した瞬間の判定はこれだけ動いていれば十分 (すばやいフリックは途中の移動が届かないことがある)
+  const FLICK_RELEASE_VMIN = 1.5;
   // 交代ボタン: 動かさずにこの時間押し続けたら「次へ」で確定 (ms)
-  const FLICK_HOLD_MS = 140;
+  const FLICK_HOLD_MS = 400;
+  // キーを押している最短時間 (ms). 短すぎるとゲームが入力を取りこぼす
+  const MIN_HOLD_MS = 80;
 
   const $ = (q) => document.querySelector(q);
   const params = new URLSearchParams(location.search);
@@ -256,6 +260,7 @@
     p.timer = null;
     if (!isHeld(action)) sendNow({ t: "d", a: action });
     p.action = action;
+    p.downAt = performance.now();
     haptic(action === "ultimate" ? 25 : 12);
   }
 
@@ -322,15 +327,31 @@
       if (def.flick) setFlickHint(def.id, null);
     }
     if (p.action === null) {
-      // すばやいタップ: 「次へ」を短く押して離す (0ms だとゲームが取りこぼすことがある)
-      const a = "switch_next";
+      if (e.type !== "pointerup") return; // キャンセルされたタッチは何もしない
+      // 離した位置で方向を判定: 左にはじいた = 前へ, それ以外 (右・タップ) = 次へ
+      const dx = e.clientX - p.sx;
+      const dy = e.clientY - p.sy;
+      const flick = Math.abs(dx) >= FLICK_RELEASE_VMIN * vm() && Math.abs(dx) > Math.abs(dy);
+      const a = flick && dx < 0 ? "switch_prev" : "switch_next";
+      if (flick) {
+        setFlickHint(def.id, dx < 0 ? "l" : "r");
+        setTimeout(() => setFlickHint(def.id, null), 150);
+      }
+      // 「次へ / 前へ」を短く押して離す
       if (isHeld(a)) return;
       sendNow({ t: "d", a });
       haptic(12);
-      setTimeout(() => { if (!isHeld(a)) sendNow({ t: "u", a }); }, 60);
+      setTimeout(() => { if (!isHeld(a)) sendNow({ t: "u", a }); }, MIN_HOLD_MS);
       return;
     }
-    if (!isHeld(p.action)) sendNow({ t: "u", a: p.action });
+    releaseLater(p.action, p.downAt);
+  }
+
+  // 押してからの時間が短すぎる場合は少し待ってから離す
+  function releaseLater(action, downAt) {
+    const wait = MIN_HOLD_MS - (performance.now() - (downAt || 0));
+    const up = () => { if (!isHeld(action)) sendNow({ t: "u", a: action }); };
+    if (wait > 0) setTimeout(up, wait); else up();
   }
 
   function releaseAllButtons() {
